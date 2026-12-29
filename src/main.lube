@@ -1,0 +1,230 @@
+// main.lube - Lube Text (ltext) Entry Point, Headless CLI & Sub-50ms Live Hot-Reload Workbench Loop
+import fs
+import net
+import sys
+import ltext_os
+
+import "state"
+import "menus"
+import "text_ops"
+import "cli"
+import "server"
+
+fn detect_app_dir(): str {
+  imut env_dir = sys.env("LTEXT_HOME_APP", "")
+  if env_dir != "" and fs.exists("{env_dir}/ui/index.html") { return env_dir }
+  imut bundle_dir = sys.env("LTEXT_BUNDLE_APP", "")
+  if bundle_dir != "" and fs.exists("{bundle_dir}/ui/index.html") { return bundle_dir }
+  imut cwd = sys.cwd()
+  if fs.exists("{cwd}/ui/index.html") { return cwd }
+  if fs.exists("/Applications/Lube Text.app/Contents/Resources/app/ui/index.html") {
+    return "/Applications/Lube Text.app/Contents/Resources/app"
+  }
+  if fs.exists("/Volumes/1tb_External/dev/lube-text/ui/index.html") {
+    return "/Volumes/1tb_External/dev/lube-text"
+  }
+  return cwd
+}
+
+fn detect_next_snap_seq(app_dir: str): Number {
+  imut tdir = "{app_dir}/timelapse"
+  if not fs.exists(tdir) { return 0 }
+  mut max_seq = 0
+  try {
+    for name in fs.list_dir(tdir) {
+      if name.starts_with("frame_") and len(name) >= 9 {
+        imut n = Number(name.slice(6, 9), 0)
+        if n > max_seq { max_seq = n }
+      }
+    }
+  } catch _ {}
+  return max_seq
+}
+
+fn handle_native_events(&app, evs: List) {
+  for ev in evs {
+    if ev.kind == "window_close" {
+      persist_session_state(&app.session)
+      if ltext_os.window_count() == 0 and not app.web_only {
+        app.running = false
+      }
+    } else if ev.kind == "open_path" {
+      imut p = str(ev.data)
+      if p != "" and fs.exists(p) {
+        if fs.is_dir(p) {
+          app.session["workspaceDir"] = p
+          app.session["leftDock"] = "workspace"
+          persist_session_state(&app.session)
+          ws_broadcast(&app, build_init_payload(&app))
+        } else {
+          imut opened = open_text_file(p)
+          if get(opened, "ok", false) {
+            upsert_tab_in_session(&app.session, opened.tab)
+            persist_session_state(&app.session)
+            ws_broadcast(&app, build_init_payload(&app))
+          }
+        }
+      }
+    } else if ev.kind == "menu" {
+      if ev.data == "app.quit" {
+        persist_session_state(&app.session)
+        app.running = false
+      } else if ev.data == "timelapse.captureNow" {
+        capture_timelapse_frame(&app, "menu_capture")
+      } else if ev.data == "window.close" {
+        ltext_os.window_action(0, "close")
+        if ltext_os.window_count() == 0 and not app.web_only {
+          app.running = false
+        }
+      } else if ev.data == "window.minimize" {
+        ltext_os.window_action(0, "minimize")
+      } else if ev.data == "window.zoom" {
+        ltext_os.window_action(0, "zoom")
+      } else if ev.data == "window.fullscreen" {
+        ltext_os.window_action(0, "fullscreen")
+      } else if ev.data == "window.front" {
+        ltext_os.window_action(0, "front")
+      } else if ev.data == "view.reload" {
+        ltext_os.window_action(0, "reload")
+      } else {
+        ws_broadcast(&app, {type: "command", command: ev.data})
+      }
+    } else if ev.kind == "ipc" {
+      try {
+        imut msg = ltext_os.json_parse(ev.data, {})
+        if get(msg, "command", "") == "app.quit" {
+          persist_session_state(&app.session)
+          app.running = false
+        }
+      } catch _ {}
+    }
+  }
+}
+
+imut BOOT_T0 = now()
+imut CLI_OPTS = parse_cli_args(args)
+imut APP_DIR = detect_app_dir()
+
+if CLI_OPTS.mode == "version" {
+  print_cli_version()
+  exit(0)
+}
+if CLI_OPTS.mode == "help" {
+  print_cli_help()
+  exit(0)
+}
+if CLI_OPTS.mode == "status" {
+  print_cli_status()
+  exit(0)
+}
+if CLI_OPTS.mode == "find" {
+  exit(execute_cli_find(CLI_OPTS))
+}
+if CLI_OPTS.mode == "hash" {
+  exit(execute_cli_hash(CLI_OPTS))
+}
+if CLI_OPTS.mode == "plugins" {
+  exit(execute_cli_plugins(APP_DIR))
+}
+if CLI_OPTS.mode == "bench" {
+  exit(execute_cli_bench(APP_DIR))
+}
+
+mut session_state = load_session_state(APP_DIR)
+imut prefs = load_preferences()
+mut js_plugins = init_ltext_plugins(APP_DIR, get(session_state, "disabledPlugins", []))
+
+for p in CLI_OPTS.paths {
+  if fs.exists(p) {
+    if fs.is_dir(p) {
+      session_state["workspaceDir"] = p
+      session_state["leftDock"] = "workspace"
+    } else {
+      imut opened = open_text_file(p)
+      if get(opened, "ok", false) {
+        mut tab = opened.tab
+        if CLI_OPTS.start_line > 0 { tab["cursorLine"] = CLI_OPTS.start_line }
+        if CLI_OPTS.start_col > 0 { tab["cursorCol"] = CLI_OPTS.start_col }
+        if CLI_OPTS.read_only { tab["readOnly"] = true }
+        upsert_tab_in_session(&session_state, tab)
+      }
+    }
+    persist_session_state(&session_state)
+  }
+}
+
+imut server_sock = net.tcp_listen(CLI_OPTS.port, "127.0.0.1")
+imut bound_port = server_sock.port()
+write_server_lock(bound_port)
+
+mut init_ui_mtimes = {}
+if CLI_OPTS.dev {
+  init_ui_mtimes = scan_ui_mtimes("{APP_DIR}/ui")
+}
+
+mut APP = {
+  running: true,
+  boot_t0: BOOT_T0,
+  dev: CLI_OPTS.dev,
+  auto_hot_snap: sys.env("LTEXT_AUTO_HOT_SNAP", "") == "1",
+  web_only: CLI_OPTS.web_only,
+  app_dir: APP_DIR,
+  port: bound_port,
+  server_sock: server_sock,
+  clients: [],
+  prefs: prefs,
+  session: session_state,
+  js_plugins: js_plugins,
+  win_id: 0,
+  hot_count: 0,
+  snap_seq: detect_next_snap_seq(APP_DIR),
+  last_snap_file: "",
+  pending_snap_at: 0.0,
+  pending_snap_label: "",
+  last_hot_check: now(),
+  ui_mtimes: init_ui_mtimes
+}
+
+print("Lube Text (ltext) v{LTEXT_VERSION} listening on http://127.0.0.1:{bound_port}")
+
+if not APP.web_only {
+  imut init_url = "http://127.0.0.1:{bound_port}/"
+  APP.win_id = ltext_os.window_open(init_url, "Lube Text", 1440, 810)
+  imut th = str(get(APP.prefs, "theme", "DarkModeDefault"))
+  if th == "Classic Light" or th == "Solarized Light" {
+    ltext_os.window_set_appearance(APP.win_id, false, 0.965, 0.969, 0.976)
+  } else {
+    ltext_os.window_set_appearance(APP.win_id, true, 0.118, 0.125, 0.133)
+  }
+  ltext_os.menu_set(build_native_menus())
+}
+
+while APP.running {
+  try {
+    step_server(&APP)
+  } catch loop_err {
+    print("ltext step error:", loop_err)
+  }
+
+  if APP.dev {
+    try {
+      poll_hot_reload(&APP)
+    } catch hr_err {
+      print("ltext hot_reload error:", hr_err)
+    }
+  }
+
+  try {
+    if APP.win_id > 0 {
+      mut pump_ms = 6
+      if (now() - BOOT_T0) < 2.0 or len(APP.clients) == 0 { pump_ms = 2 }
+      imut nevs = ltext_os.window_pump(pump_ms)
+      if len(nevs) > 0 { handle_native_events(&APP, nevs) }
+    } else {
+      net.poll([APP.server_sock], 0.005)
+    }
+  } catch pump_err {
+    print("ltext pump error:", pump_err)
+    sleep(0.01)
+  }
+}

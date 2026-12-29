@@ -1,0 +1,530 @@
+// state.lube - Zero-Save Session Persistence, 12 Notepad++ Themes, Starter Buffers, Macros & UDL Registry
+import fs
+import sys
+import ltext_os
+
+imut LTEXT_VERSION = "0.1.0"
+
+fn ltext_home_dir(): str {
+  imut env_h = sys.env("LTEXT_HOME", "")
+  if env_h != "" {
+    if not fs.exists(env_h) { fs.make_dir(env_h) }
+    return env_h
+  }
+  imut home = sys.env("HOME", "/tmp")
+  imut d = "{home}/.ltext"
+  if not fs.exists(d) { fs.make_dir(d) }
+  imut bdir = "{d}/backup"
+  if not fs.exists(bdir) { fs.make_dir(bdir) }
+  imut pdir = "{d}/plugins"
+  if not fs.exists(pdir) { fs.make_dir(pdir) }
+  return d
+}
+
+fn default_preferences(): Object {
+  return {
+    theme: "DarkModeDefault",
+    fontFamily: "JetBrains Mono, SF Mono, Menlo, Consolas, monospace",
+    fontSize: 13,
+    lineHeight: 20,
+    tabSize: 4,
+    replaceTabsBySpaces: true,
+    wordWrap: false,
+    showAllChars: false,
+    showIndentGuides: true,
+    showLineNumbers: true,
+    showFoldMargin: true,
+    showBookmarkMargin: true,
+    showChangeHistory: true,
+    smartHighlight: true,
+    braceHighlight: true,
+    autoIndent: true,
+    autoClosePairs: true,
+    toolbarMode: "fluent",
+    showMenuBar: true,
+    showStatusBar: true,
+    syncScrollV: false,
+    syncScrollH: false,
+    autoSaveSession: true,
+    timelapseOnSave: true,
+    timelapseOnHotReload: true,
+    zoomPct: 100
+  }
+}
+
+fn load_preferences(): Object {
+  imut p = "{ltext_home_dir()}/prefs.json"
+  mut base = default_preferences()
+  if fs.exists(p) {
+    try {
+      imut loaded = ltext_os.json_parse(read_file(p), {})
+      for k, v in loaded { base[k] = v }
+    } catch _ {}
+  }
+  return base
+}
+
+fn save_preferences(prefs: Object) {
+  imut p = "{ltext_home_dir()}/prefs.json"
+  write_file(p, ltext_os.json_stringify(prefs, true) + "\n")
+}
+
+fn detect_lang_from_name(name: str): str {
+  imut low = name.lower()
+  if low.ends_with(".lube") { return "Lube" }
+  if low.ends_with(".c") or low.ends_with(".h") { return "C" }
+  if low.ends_with(".cpp") or low.ends_with(".cc") or low.ends_with(".hpp") { return "C++" }
+  if low.ends_with(".rs") { return "Rust" }
+  if low.ends_with(".go") { return "Go" }
+  if low.ends_with(".zig") { return "Zig" }
+  if low.ends_with(".py") { return "Python" }
+  if low.ends_with(".ts") or low.ends_with(".tsx") { return "TypeScript" }
+  if low.ends_with(".js") or low.ends_with(".mjs") or low.ends_with(".jsx") { return "JavaScript" }
+  if low.ends_with(".json") or low.ends_with(".jsonc") { return "JSON" }
+  if low.ends_with(".xml") or low.ends_with(".svg") or low.ends_with(".plist") { return "XML" }
+  if low.ends_with(".html") or low.ends_with(".htm") { return "HTML" }
+  if low.ends_with(".css") or low.ends_with(".scss") { return "CSS" }
+  if low.ends_with(".md") or low.ends_with(".markdown") { return "Markdown" }
+  if low.ends_with(".sql") { return "SQL" }
+  if low.ends_with(".sh") or low.ends_with(".zsh") or low.ends_with(".bash") { return "Bash" }
+  if low.ends_with(".yml") or low.ends_with(".yaml") { return "YAML" }
+  if low.ends_with(".toml") { return "TOML" }
+  if low.ends_with(".ini") or low.ends_with(".cfg") or low.ends_with(".conf") { return "INI" }
+  if low.ends_with(".java") { return "Java" }
+  if low.ends_with(".kt") { return "Kotlin" }
+  if low.ends_with(".swift") { return "Swift" }
+  if low.ends_with(".cs") { return "C#" }
+  if low.ends_with(".php") { return "PHP" }
+  if low.ends_with(".rb") { return "Ruby" }
+  if low.ends_with(".lua") { return "Lua" }
+  if low.ends_with(".log") { return "Log" }
+  if low == "makefile" or low.ends_with("/makefile") { return "Makefile" }
+  if low == "dockerfile" or low.ends_with("/dockerfile") { return "Dockerfile" }
+  return "Normal Text"
+}
+
+fn default_starter_tabs(): List {
+  imut lube_sample = '// engine.lube - Scintilla-Grade Virtualized Viewport & Native Plugin Pipeline
+import fs
+import sys
+import ltext_os
+
+imut VIEWPORT_OVERSCAN = 8
+imut MAX_FAST_LINE_LEN = 16384
+
+fn compute_visible_range(scroll_top: Number, viewport_h: Number, row_h: Number, total_lines: Number): Object {
+  mut first = int(scroll_top / row_h) - VIEWPORT_OVERSCAN
+  if first < 0 { first = 0 }
+  mut visible = int(viewport_h / row_h) + (VIEWPORT_OVERSCAN * 2)
+  mut last = first + visible
+  if last > total_lines { last = total_lines }
+  return {
+    firstLine: first,
+    lastLine: last,
+    renderedDomRows: last - first,
+    totalHeightPx: total_lines * row_h
+  }
+}
+
+fn dispatch_plugin_transform(plugin_id: str, cmd_id: str, buffer: str, selection: str): Object {
+  imut t0 = now()
+  imut res = ltext_os.npp_plugin_exec(plugin_id, cmd_id, buffer, selection)
+  return {
+    ok: get(res, "ok", false),
+    mode: get(res, "mode", "none"),
+    output: get(res, "output", ""),
+    elapsedMs: (now() - t0) * 1000.0
+  }
+}
+
+fn summarize_document_metrics(lines: List, byte_len: Number): Object {
+  mut words = 0
+  mut non_empty = 0
+  for ln in lines {
+    imut trimmed = ln.trim()
+    if trimmed != "" {
+      non_empty += 1
+      words += len(trimmed.split(" "))
+    }
+  }
+  return {lines: len(lines), nonEmpty: non_empty, words: words, bytes: byte_len}
+}'
+
+  imut c_sample = '/*
+ * fast_lexer.c - Single-Pass SIMD-Friendly Table Tokenizer & Brace Matcher
+ * Supports O(visible) viewport rendering at 60 FPS on 100,000+ line buffers.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include "ltext_plugin_sdk.h"
+
+#define TOK_PLAIN    0
+#define TOK_KEYWORD  1
+#define TOK_STRING   2
+#define TOK_COMMENT  3
+#define TOK_NUMBER   4
+#define TOK_FUNC     5
+
+typedef struct {
+    uint32_t start;
+    uint32_t length;
+    uint8_t  kind;
+    uint8_t  fold_delta;
+} LexToken;
+
+static inline bool is_ident_start(uint8_t c) {
+    return (c >= 0x61 && c <= 0x7A) || (c >= 0x41 && c <= 0x5A) || c == 0x5F;
+}
+
+size_t scan_line_tokens(const char *line, size_t len, LexToken *out, size_t max_tokens) {
+    size_t count = 0;
+    size_t i = 0;
+    while (i < len && count < max_tokens) {
+        uint8_t c = (uint8_t)line[i];
+        if (c == 0x2F && i + 1 < len && line[i + 1] == 0x2F) {
+            out[count++] = (LexToken){ (uint32_t)i, (uint32_t)(len - i), TOK_COMMENT, 0 };
+            break;
+        }
+        if (c == 0x22 || c == 0x27) {
+            uint8_t q = c;
+            size_t start = i++;
+            while (i < len && (uint8_t)line[i] != q) {
+                if (line[i] == 0x5C && i + 1 < len) i++;
+                i++;
+            }
+            if (i < len) i++;
+            out[count++] = (LexToken){ (uint32_t)start, (uint32_t)(i - start), TOK_STRING, 0 };
+            continue;
+        }
+        if (is_ident_start(c)) {
+            size_t start = i++;
+            while (i < len && (is_ident_start((uint8_t)line[i]) || (line[i] >= 0x30 && line[i] <= 0x39))) {
+                i++;
+            }
+            uint8_t kind = (i < len && line[i] == 0x28) ? TOK_FUNC : TOK_KEYWORD;
+            out[count++] = (LexToken){ (uint32_t)start, (uint32_t)(i - start), kind, 0 };
+            continue;
+        }
+        i++;
+    }
+    return count;
+}
+
+int match_balanced_brace(const char *buf, size_t len, size_t cursor) {
+    if (cursor >= len) return -1;
+    int depth = 0;
+    for (size_t i = cursor; i < len; i++) {
+        if (buf[i] == 0x7B) depth++;
+        else if (buf[i] == 0x7D) {
+            depth--;
+            if (depth == 0) return (int)i;
+        }
+    }
+    return -1;
+}'
+
+  imut new1_scratch = '# new 1 - Unsaved Scratchpad (Persists Automatically Across Restarts - Zero Save Prompt!)
+# Try Column Mode (Alt+Shift+Drag or Alt+C Column Editor), Bookmarks (Cmd/Ctrl+F2), or Plugins -> MIME Tools!
+
+[Release Readiness Checklist]
+- [x] Virtualized O(visible) Scintilla viewport (100,000+ lines @ 60 FPS)
+- [x] Multi-threaded C99 Find in Files & POSIX ERE Regex Replace
+- [x] Native C99 dlopen() Plugins: MIME Tools, Converter, Hex-Editor
+- [x] JavaScriptCore Plugins: JSON Viewer, XML Tools, JSTool, MarkdownViewer++
+- [ ] Run ComparePlus side-by-side diff against production config
+
+Sample Base64 Payload (Select & run Plugins -> MIME Tools -> Base64 Decode):
+THViZSBUZXh0IChsdGV4dCkgLSBTdXBlci1GYXN0IDEwMCUgTm90ZXBhZCsrIFBvcnQh
+
+Sample Endpoints for Sort / Column Editor / Multi-Caret Editing:
+node_alpha    10.24.0.11   healthy   0.18ms
+node_delta    10.24.0.14   degraded  4.92ms
+node_beta     10.24.0.12   healthy   0.21ms
+node_gamma    10.24.0.13   healthy   0.15ms'
+
+  imut json_sample = '{
+  "application": "Lube Text",
+  "binary": "ltext",
+  "version": "0.1.0",
+  "engine": {
+    "viewport": "virtualized-scintilla",
+    "maxFps": 60,
+    "c99Threads": 6,
+    "encodings": ["UTF-8", "UTF-8-BOM", "UTF-16 LE BOM", "UTF-16 BE BOM", "ANSI"],
+    "lineEndings": ["Unix (LF)", "Windows (CR LF)", "Macintosh (CR)"]
+  },
+  "plugins": {
+    "nativeC99": ["npp_mimetools", "npp_converter", "npp_hextools"],
+    "scriptedJSC": ["js_json_viewer", "js_xml_tools", "js_code_formatter", "js_markdown_viewer"],
+    "builtinDocks": ["ComparePlus", "NppExec", "DocumentMap", "FunctionList", "FolderAsWorkspace"]
+  }
+}'
+
+  imut log_sample = '2026-12-29T09:14:01.104Z [INFO]  boot.core       Loaded ltext_os.dylib (ABI v1, 6 worker threads) in 1.4ms
+2026-12-29T09:14:01.112Z [INFO]  plugin.host     dlopen npp_mimetools.dylib -> 10 commands registered
+2026-12-29T09:14:01.118Z [INFO]  plugin.host     dlopen npp_converter.dylib -> 3 commands registered
+2026-12-29T09:14:01.123Z [INFO]  plugin.host     dlopen npp_hextools.dylib  -> 3 commands registered
+2026-12-29T09:14:01.240Z [WARN]  watcher.tail    Log rotation threshold 85% reached on shard-eu-west-2
+2026-12-29T09:14:01.309Z [INFO]  search.fif      Scanned 148 source files (19,420 lines) in 3.8ms (24 hits)
+2026-12-29T09:14:01.512Z [ERROR] upstream.rpc    Timeout contacting telemetry replica 10.24.0.14 after 250ms
+2026-12-29T09:14:01.518Z [INFO]  upstream.rpc    Failover to 10.24.0.11 succeeded in 0.19ms
+2026-12-29T09:14:01.890Z [INFO]  session.store   Persisted 6 open tabs + bookmarks to ~/.ltext/session.json'
+
+  imut md_sample = '# Lube Text (`ltext`) Architecture
+
+**Lube Text** is an ultra-fast, 100% feature-parity port of **Notepad++** built in [Lube](https://lubecode.org) + `-O3` C99.
+
+## Core Capabilities
+- **Virtualized O(visible) Scintilla Viewport**: Smooth 60 FPS scrolling & editing on 100,000+ line buffers.
+- **Dual Native & Scripted Plugin Engine**:
+  1. `dlopen()` C99 shared libraries (`ltext_plugin_sdk.h` ABI) executing in `< 0.05 ms`.
+  2. `JavaScriptCore` (`editor.*` & `npp.*` API) with zero Node.js / Electron bloat.
+- **Multi-Threaded C99 `Find in Files`**: Parallel `pthread` POSIX ERE regex scanner & replacer.
+- **Signature Notepad++ Tools**: Column Editor (`Alt+C`), Dual Split View, Hex-Editor, ComparePlus Diff, Document Map, Function List, Macro Recorder, and 12 Classic Themes.'
+
+  return [
+    {
+      id: "tab_engine_lube",
+      title: "engine.lube",
+      filePath: "",
+      language: "Lube",
+      encoding: "UTF-8",
+      eol: "Unix (LF)",
+      dirty: false,
+      pinned: true,
+      readOnly: false,
+      tabColor: "green",
+      viewPane: 1,
+      cursorLine: 11,
+      cursorCol: 3,
+      scrollTop: 0,
+      bookmarks: [10, 24],
+      foldedLines: [],
+      monitoring: false,
+      hexMode: false,
+      content: lube_sample
+    },
+    {
+      id: "tab_fast_lexer_c",
+      title: "fast_lexer.c",
+      filePath: "",
+      language: "C",
+      encoding: "UTF-8",
+      eol: "Unix (LF)",
+      dirty: false,
+      pinned: false,
+      readOnly: false,
+      tabColor: "blue",
+      viewPane: 1,
+      cursorLine: 26,
+      cursorCol: 1,
+      scrollTop: 0,
+      bookmarks: [26, 61],
+      foldedLines: [],
+      monitoring: false,
+      hexMode: false,
+      content: c_sample
+    },
+    {
+      id: "tab_new_1",
+      title: "new 1",
+      filePath: "",
+      language: "Normal Text",
+      encoding: "UTF-8",
+      eol: "Unix (LF)",
+      dirty: true,
+      pinned: false,
+      readOnly: false,
+      tabColor: "orange",
+      viewPane: 1,
+      cursorLine: 12,
+      cursorCol: 1,
+      scrollTop: 0,
+      bookmarks: [4, 12],
+      foldedLines: [],
+      monitoring: false,
+      hexMode: false,
+      content: new1_scratch
+    },
+    {
+      id: "tab_pkg_json",
+      title: "package_config.json",
+      filePath: "",
+      language: "JSON",
+      encoding: "UTF-8",
+      eol: "Unix (LF)",
+      dirty: false,
+      pinned: false,
+      readOnly: false,
+      tabColor: "none",
+      viewPane: 1,
+      cursorLine: 1,
+      cursorCol: 1,
+      scrollTop: 0,
+      bookmarks: [],
+      foldedLines: [],
+      monitoring: false,
+      hexMode: false,
+      content: json_sample
+    },
+    {
+      id: "tab_access_log",
+      title: "server_access.log",
+      filePath: "",
+      language: "Log",
+      encoding: "UTF-8",
+      eol: "Windows (CR LF)",
+      dirty: false,
+      pinned: false,
+      readOnly: false,
+      tabColor: "yellow",
+      viewPane: 1,
+      cursorLine: 7,
+      cursorCol: 1,
+      scrollTop: 0,
+      bookmarks: [5, 7],
+      foldedLines: [],
+      monitoring: false,
+      hexMode: false,
+      content: log_sample
+    },
+    {
+      id: "tab_arch_md",
+      title: "ARCHITECTURE.md",
+      filePath: "",
+      language: "Markdown",
+      encoding: "UTF-8",
+      eol: "Unix (LF)",
+      dirty: false,
+      pinned: false,
+      readOnly: false,
+      tabColor: "purple",
+      viewPane: 1,
+      cursorLine: 1,
+      cursorCol: 1,
+      scrollTop: 0,
+      bookmarks: [],
+      foldedLines: [],
+      monitoring: false,
+      hexMode: false,
+      content: md_sample
+    }
+  ]
+}
+
+fn default_saved_macros(): List {
+  return [
+    {
+      id: "macro_trim_trailing",
+      name: "Trim Trailing Space and Save",
+      shortcut: "Alt+Shift+S",
+      steps: [
+        {op: "cmd", command: "edit.trimTrailing"},
+        {op: "cmd", command: "file.save"}
+      ]
+    },
+    {
+      id: "macro_wrap_log_tag",
+      name: "Prefix Line with [TODO] & Advance",
+      shortcut: "Ctrl+Shift+T",
+      steps: [
+        {op: "linePrefix", text: "[TODO] "}
+      ]
+    },
+    {
+      id: "macro_clean_blank_sort",
+      name: "Remove Empty Lines & Sort Ascending",
+      shortcut: "",
+      steps: [
+        {op: "cmd", command: "edit.removeEmptyLines"},
+        {op: "cmd", command: "edit.sortLexAsc"}
+      ]
+    }
+  ]
+}
+
+fn default_run_commands(): List {
+  return [
+    {id: "run_lube_check", name: "Lube Syntax Check Current File", cmd: "/Volumes/1tb_External/dev/lube/lube --check \"$(FULL_CURRENT_PATH)\"", shortcut: "F5"},
+    {id: "run_cc_syntax",  name: "Clang C99 Syntax Check (-fsyntax-only)", cmd: "cc -std=c99 -Wall -Wextra -fsyntax-only \"$(FULL_CURRENT_PATH)\"", shortcut: ""},
+    {id: "run_wc_stats",   name: "Line / Word / Byte Count (wc)", cmd: "wc -l -w -c \"$(FULL_CURRENT_PATH)\"", shortcut: ""},
+    {id: "run_git_status", name: "Git Status in Current Directory", cmd: "git status -sb", shortcut: ""}
+  ]
+}
+
+fn default_udls(): List {
+  return [
+    {
+      id: "udl_nginx",
+      name: "NginxConfig",
+      extensions: "conf,nginx",
+      lineComment: "#",
+      keywords1: "server location upstream http events listen server_name root index proxy_pass return rewrite include ssl_certificate",
+      keywords2: "on off default_server ssl http2 main",
+      operators: '{ } ; ~ =',
+      keyword1Color: "#569cd6",
+      keyword2Color: "#4ec9b0",
+      commentColor: "#6a9955",
+      stringColor: "#ce9178"
+    }
+  ]
+}
+
+fn default_session_state(workspace_dir: str): Object {
+  imut tabs = default_starter_tabs()
+  return {
+    activeTabId: "tab_engine_lube",
+    secondaryTabId: "tab_fast_lexer_c",
+    splitMode: "single",
+    activePane: 1,
+    nextUntitledNum: 2,
+    workspaceDir: workspace_dir,
+    leftDock: "",
+    rightDock: "documentMap",
+    bottomDock: "",
+    tabs: tabs,
+    recentFiles: [],
+    clipboardHistory: [
+      "ltext_os.npp_plugin_exec(\"npp_mimetools\", \"b64_enc\", doc, sel)",
+      "THViZSBUZXh0IChsdGV4dCkgLSBTdXBlci1GYXN0IDEwMCUgTm90ZXBhZCsrIFBvcnQh"
+    ],
+    macros: default_saved_macros(),
+    runCommands: default_run_commands(),
+    udls: default_udls(),
+    disabledPlugins: []
+  }
+}
+
+fn load_session_state(default_ws_dir: str): Object {
+  imut p = "{ltext_home_dir()}/session.json"
+  mut base = default_session_state(default_ws_dir)
+  if fs.exists(p) {
+    try {
+      imut loaded = ltext_os.json_parse(read_file(p), {})
+      if has(loaded, "tabs") and len(get(loaded, "tabs", [])) > 0 {
+        for k, v in loaded { base[k] = v }
+      }
+    } catch _ {}
+  }
+  if get(base, "workspaceDir", "") == "" or not fs.exists(str(get(base, "workspaceDir", ""))) {
+    base["workspaceDir"] = default_ws_dir
+  }
+  return base
+}
+
+fn persist_session_state(&session) {
+  imut p = "{ltext_home_dir()}/session.json"
+  write_file(p, ltext_os.json_stringify(session, true) + "\n")
+  // Also write Notepad++-style per-tab backup snapshots for dirty/untitled tabs
+  imut bdir = "{ltext_home_dir()}/backup"
+  if not fs.exists(bdir) { fs.make_dir(bdir) }
+  for t in get(session, "tabs", []) {
+    if get(t, "dirty", false) or str(get(t, "filePath", "")) == "" {
+      imut tid = str(get(t, "id", "tab"))
+      try {
+        write_file("{bdir}/{tid}.bak", str(get(t, "content", "")))
+      } catch _ {}
+    }
+  }
+}

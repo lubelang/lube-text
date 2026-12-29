@@ -1,0 +1,8 @@
+.DS_Store
+/plugins/*.dylib
+/plugins/*.so
+/plugins_npp/*.dylib
+/plugins_npp/*.so
+/ltext
+/dist/
+/timelapse/*.raw

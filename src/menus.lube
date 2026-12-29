@@ -1,0 +1,259 @@
+// menus.lube - Complete 13-Menu Notepad++ Native macOS Menu Bar Hierarchy
+fn build_native_menus(): List {
+  return [
+    {
+      title: "Lube Text",
+      items: [
+        {title: "About Lube Text...", id: "help.about"},
+        {title: "Summary...", id: "view.summary"},
+        {sep: true},
+        {title: "Preferences...", id: "settings.preferences", key: ","},
+        {title: "Style Configurator...", id: "settings.styleConfigurator"},
+        {title: "Plugins Admin...", id: "plugins.admin"},
+        {sep: true},
+        {title: "Capture Timelapse Frame", id: "timelapse.captureNow", key: "T", mods: ["cmd", "shift"]},
+        {sep: true},
+        {title: "Quit Lube Text", id: "app.quit", key: "q"}
+      ]
+    },
+    {
+      title: "File",
+      items: [
+        {title: "New", id: "file.new", key: "n"},
+        {title: "Open...", id: "file.open", key: "o"},
+        {title: "Open Folder as Workspace...", id: "file.openWorkspace", key: "O", mods: ["cmd", "shift"]},
+        {title: "Reload from Disk", id: "file.reloadFromDisk", key: "R", mods: ["cmd", "shift"]},
+        {sep: true},
+        {title: "Save", id: "file.save", key: "s"},
+        {title: "Save As...", id: "file.saveAs", key: "S", mods: ["cmd", "shift"]},
+        {title: "Save a Copy As...", id: "file.saveCopy"},
+        {title: "Save All", id: "file.saveAll", key: "s", mods: ["cmd", "alt"]},
+        {sep: true},
+        {title: "Rename...", id: "file.rename"},
+        {title: "Close", id: "file.closeTab", key: "w"},
+        {title: "Close All", id: "file.closeAll"},
+        {title: "Close All BUT This", id: "file.closeOthers"},
+        {title: "Close All Unchanged", id: "file.closeUnchanged"},
+        {title: "Restore Recent Closed File", id: "file.restoreClosed", key: "T", mods: ["cmd", "alt"]},
+        {sep: true},
+        {title: "Export / Print to Vector PDF...", id: "file.exportPdf", key: "p"}
+      ]
+    },
+    {
+      title: "Edit",
+      items: [
+        {title: "Undo", role: "undo", key: "z"},
+        {title: "Redo", role: "redo", key: "Z", mods: ["cmd", "shift"]},
+        {sep: true},
+        {title: "Cut", role: "cut", key: "x"},
+        {title: "Copy", role: "copy", key: "c"},
+        {title: "Paste", role: "paste", key: "v"},
+        {title: "Select All", role: "selectAll", key: "a"},
+        {sep: true},
+        {title: "Column Mode / Column Editor...", id: "edit.columnEditor", key: "c", mods: ["alt"]},
+        {title: "Clipboard History Panel", id: "view.clipboardHistory"},
+        {title: "Character Panel (ASCII Table)", id: "view.charPanel"},
+        {sep: true},
+        {title: "Duplicate Current Line", id: "edit.duplicateLine", key: "d"},
+        {title: "Remove Duplicate Lines", id: "edit.removeDupLines"},
+        {title: "Remove Consecutive Duplicate Lines", id: "edit.removeConsecDupLines"},
+        {title: "Join Lines", id: "edit.joinLines", key: "j"},
+        {title: "Move Up Current Line", id: "edit.moveLineUp", key: "U", mods: ["cmd", "alt"]},
+        {title: "Move Down Current Line", id: "edit.moveLineDown", key: "D", mods: ["cmd", "alt"]},
+        {title: "Remove Empty Lines", id: "edit.removeEmptyLines"},
+        {title: "Reverse Line Order", id: "edit.reverseLines"},
+        {sep: true},
+        {title: "Sort Lines Lexicographically Ascending", id: "edit.sortLexAsc"},
+        {title: "Sort Lines Lexicographically Descending", id: "edit.sortLexDesc"},
+        {title: "Sort Lines As Integers Ascending", id: "edit.sortIntAsc"},
+        {title: "Sort Lines As Integers Descending", id: "edit.sortIntDesc"},
+        {sep: true},
+        {title: "UPPERCASE", id: "edit.upperCase", key: "U", mods: ["cmd", "shift"]},
+        {title: "lowercase", id: "edit.lowerCase", key: "u"},
+        {title: "Proper Case", id: "edit.properCase"},
+        {title: "Sentence case", id: "edit.sentenceCase"},
+        {title: "iNVERT cASE", id: "edit.invertCase"},
+        {sep: true},
+        {title: "Trim Trailing Space", id: "edit.trimTrailing"},
+        {title: "Trim Leading and Trailing Space", id: "edit.trimBoth"},
+        {title: "TAB to Space", id: "edit.tabToSpace"},
+        {title: "Space to TAB (Leading)", id: "edit.spaceToTab"},
+        {title: "Toggle Single-Line Comment", id: "edit.toggleComment", key: "/"},
+        {title: "Set Read-Only", id: "edit.toggleReadOnly"}
+      ]
+    },
+    {
+      title: "Search",
+      items: [
+        {title: "Find...", id: "search.find", key: "f"},
+        {title: "Find in Files...", id: "search.findInFiles", key: "F", mods: ["cmd", "shift"]},
+        {title: "Find Next", id: "search.findNext", key: "g"},
+        {title: "Find Previous", id: "search.findPrev", key: "G", mods: ["cmd", "shift"]},
+        {title: "Replace...", id: "search.replace", key: "h", mods: ["cmd", "alt"]},
+        {title: "Incremental Search", id: "search.incremental", key: "i", mods: ["cmd", "alt"]},
+        {title: "Search Results Window", id: "view.searchResults"},
+        {sep: true},
+        {title: "Mark...", id: "search.mark", key: "m", mods: ["cmd", "shift"]},
+        {title: "Mark All Using 1st Style", id: "search.markStyle1"},
+        {title: "Mark All Using 2nd Style", id: "search.markStyle2"},
+        {title: "Mark All Using 3rd Style", id: "search.markStyle3"},
+        {title: "Clear All Marks", id: "search.clearMarks"},
+        {sep: true},
+        {title: "Go to Line / Offset...", id: "search.gotoLine", key: "l"},
+        {title: "Go to Matching Brace", id: "search.gotoBrace", key: "b"},
+        {sep: true},
+        {title: "Toggle Bookmark", id: "bookmark.toggle", key: "b", mods: ["cmd", "alt"]},
+        {title: "Next Bookmark", id: "bookmark.next"},
+        {title: "Previous Bookmark", id: "bookmark.prev"},
+        {title: "Clear All Bookmarks", id: "bookmark.clearAll"},
+        {title: "Cut Bookmarked Lines", id: "bookmark.cutLines"},
+        {title: "Copy Bookmarked Lines", id: "bookmark.copyLines"},
+        {title: "Remove Bookmarked Lines", id: "bookmark.removeLines"},
+        {title: "Remove Unmarked Lines", id: "bookmark.removeUnmarked"},
+        {title: "Inverse Bookmark", id: "bookmark.inverse"}
+      ]
+    },
+    {
+      title: "View",
+      items: [
+        {title: "Word Wrap", id: "view.toggleWordWrap", key: "z", mods: ["alt"]},
+        {title: "Show All Characters (CR/LF, Spaces, Tabs)", id: "view.toggleShowAllChars"},
+        {title: "Show Indent Guide", id: "view.toggleIndentGuides"},
+        {title: "Show Change History Margin", id: "view.toggleChangeHistory"},
+        {sep: true},
+        {title: "Move / Clone Current Document to Other View", id: "view.toggleSplitView"},
+        {title: "Clone to Other View", id: "view.cloneToOtherView"},
+        {title: "Synchronize Vertical Scrolling", id: "view.toggleSyncScrollV"},
+        {title: "Synchronize Horizontal Scrolling", id: "view.toggleSyncScrollH"},
+        {sep: true},
+        {title: "Fold All", id: "view.foldAll"},
+        {title: "Unfold All", id: "view.unfoldAll"},
+        {sep: true},
+        {title: "Folder as Workspace", id: "view.folderWorkspace"},
+        {title: "Document Map", id: "view.documentMap"},
+        {title: "Document List", id: "view.documentList"},
+        {title: "Function List", id: "view.functionList"},
+        {title: "Monitoring (tail -f)", id: "view.toggleMonitoring"},
+        {sep: true},
+        {title: "Zoom In", id: "view.zoomIn", key: "="},
+        {title: "Zoom Out", id: "view.zoomOut", key: "-"},
+        {title: "Restore Default Zoom", id: "view.zoomReset", key: "0"},
+        {title: "Toggle Full Screen", id: "window.fullscreen", key: "f", mods: ["cmd", "ctrl"]}
+      ]
+    },
+    {
+      title: "Encoding",
+      items: [
+        {title: "UTF-8", id: "encoding.set.UTF-8"},
+        {title: "UTF-8-BOM", id: "encoding.set.UTF-8-BOM"},
+        {title: "UTF-16 LE BOM", id: "encoding.set.UTF-16 LE BOM"},
+        {title: "UTF-16 BE BOM", id: "encoding.set.UTF-16 BE BOM"},
+        {title: "ANSI (Windows-1252)", id: "encoding.set.ANSI"},
+        {sep: true},
+        {title: "Convert to Windows (CR LF)", id: "eol.set.Windows (CR LF)"},
+        {title: "Convert to Unix (LF)", id: "eol.set.Unix (LF)"},
+        {title: "Convert to Macintosh (CR)", id: "eol.set.Macintosh (CR)"}
+      ]
+    },
+    {
+      title: "Language",
+      items: [
+        {title: "Normal Text", id: "lang.set.Normal Text"},
+        {title: "Lube", id: "lang.set.Lube"},
+        {title: "C", id: "lang.set.C"},
+        {title: "C++", id: "lang.set.C++"},
+        {title: "Rust", id: "lang.set.Rust"},
+        {title: "Go", id: "lang.set.Go"},
+        {title: "Python", id: "lang.set.Python"},
+        {title: "JavaScript", id: "lang.set.JavaScript"},
+        {title: "TypeScript", id: "lang.set.TypeScript"},
+        {title: "JSON", id: "lang.set.JSON"},
+        {title: "XML", id: "lang.set.XML"},
+        {title: "HTML", id: "lang.set.HTML"},
+        {title: "CSS", id: "lang.set.CSS"},
+        {title: "Markdown", id: "lang.set.Markdown"},
+        {title: "SQL", id: "lang.set.SQL"},
+        {title: "Bash / Shell", id: "lang.set.Bash"},
+        {title: "YAML", id: "lang.set.YAML"},
+        {title: "Log", id: "lang.set.Log"},
+        {sep: true},
+        {title: "User Defined Language (Define your language)...", id: "lang.udlModal"}
+      ]
+    },
+    {
+      title: "Settings",
+      items: [
+        {title: "Preferences...", id: "settings.preferences"},
+        {title: "Style Configurator (12 Notepad++ Themes)...", id: "settings.styleConfigurator"},
+        {title: "Shortcut Mapper...", id: "settings.shortcutMapper"}
+      ]
+    },
+    {
+      title: "Tools",
+      items: [
+        {title: "MD5 / SHA-1 / SHA-256 / SHA-512 Generator...", id: "tools.hashGenerator"},
+        {title: "Generate SHA-256 of Selection into Clipboard", id: "tools.sha256ToClipboard"},
+        {sep: true},
+        {title: "Speed Benchmark (100K-Line Engine & C99 Plugins)...", id: "tools.speedBenchmark"}
+      ]
+    },
+    {
+      title: "Macro",
+      items: [
+        {title: "Start Recording", id: "macro.startRecord"},
+        {title: "Stop Recording", id: "macro.stopRecord"},
+        {title: "Playback", id: "macro.playback", key: "P", mods: ["cmd", "shift"]},
+        {title: "Save Current Recorded Macro...", id: "macro.saveRecorded"},
+        {title: "Run a Macro Multiple Times...", id: "macro.runMultiple"}
+      ]
+    },
+    {
+      title: "Run",
+      items: [
+        {title: "Run...", id: "run.openModal", key: "r", mods: ["cmd"]},
+        {title: "NppExec Console Dock...", id: "plugins.nppExec"}
+      ]
+    },
+    {
+      title: "Plugins",
+      items: [
+        {title: "MIME Tools: Base64 Encode", id: "plugin.exec.npp_mimetools.b64_enc"},
+        {title: "MIME Tools: Base64 Decode", id: "plugin.exec.npp_mimetools.b64_dec"},
+        {title: "MIME Tools: URL Encode", id: "plugin.exec.npp_mimetools.url_enc"},
+        {title: "MIME Tools: URL Decode", id: "plugin.exec.npp_mimetools.url_dec"},
+        {title: "MIME Tools: SAML Encode (Deflate+Base64)", id: "plugin.exec.npp_mimetools.saml_enc"},
+        {sep: true},
+        {title: "Converter: ASCII -> HEX", id: "plugin.exec.npp_converter.ascii_to_hex"},
+        {title: "Converter: HEX -> ASCII", id: "plugin.exec.npp_converter.hex_to_ascii"},
+        {title: "Converter: Conversion Panel...", id: "plugin.exec.npp_converter.conv_panel"},
+        {sep: true},
+        {title: "Hex-Editor: Toggle Interactive Hex View", id: "plugins.toggleHexView", key: "H", mods: ["cmd", "shift"]},
+        {title: "Hex-Editor: Canonical 16-Byte Dump (New Tab)", id: "plugin.exec.npp_hextools.hex_dump_new"},
+        {title: "Hex-Editor: Shannon Entropy & Histogram...", id: "plugin.exec.npp_hextools.entropy_hist"},
+        {sep: true},
+        {title: "JSON Viewer: Format JSON", id: "plugin.exec.js_json_viewer.format_json"},
+        {title: "JSON Viewer: Show JSON Tree Inspector", id: "plugin.exec.js_json_viewer.tree_json"},
+        {title: "XML Tools: Check XML Syntax Now", id: "plugin.exec.js_xml_tools.check_xml"},
+        {title: "XML Tools: Pretty Print XML", id: "plugin.exec.js_xml_tools.pretty_xml"},
+        {title: "JSTool: Format Brace Code", id: "plugin.exec.js_code_formatter.format_brace"},
+        {title: "MarkdownViewer++: Toggle Live Preview", id: "plugin.exec.js_markdown_viewer.preview_md"},
+        {sep: true},
+        {title: "ComparePlus: Compare Active Tabs Side-by-Side", id: "plugins.comparePlus", key: "D", mods: ["cmd", "shift"]},
+        {title: "NppExec: Interactive Command Runner Console", id: "plugins.nppExec"},
+        {sep: true},
+        {title: "Plugins Admin...", id: "plugins.admin"}
+      ]
+    },
+    {
+      title: "Window",
+      items: [
+        {title: "Minimize", id: "window.minimize", key: "m"},
+        {title: "Zoom", id: "window.zoom"},
+        {title: "Windows List / Tab Manager...", id: "window.tabManager"},
+        {sep: true},
+        {title: "Reload Workbench UI", id: "view.reload", key: "r", mods: ["cmd", "alt"]},
+        {title: "Bring All to Front", id: "window.front"}
+      ]
+    }
+  ]
+}

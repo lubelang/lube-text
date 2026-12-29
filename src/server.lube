@@ -1,0 +1,669 @@
+// server.lube - Non-Blocking HTTP + WebSocket RPC Server, Timelapse Engine & Sub-50ms Hot-Reload Watcher
+import fs
+import net
+import sys
+import ltext_os
+import "state"
+import "menus"
+import "text_ops"
+
+fn pad_seq(n: Number): str {
+  if n < 10 { return "00{n}" }
+  if n < 100 { return "0{n}" }
+  return str(n)
+}
+
+fn content_type_for(path: str): str {
+  if path.ends_with(".html") { return "text/html; charset=utf-8" }
+  if path.ends_with(".css") { return "text/css; charset=utf-8" }
+  if path.ends_with(".js") or path.ends_with(".mjs") { return "application/javascript; charset=utf-8" }
+  if path.ends_with(".json") { return "application/json; charset=utf-8" }
+  if path.ends_with(".svg") { return "image/svg+xml" }
+  if path.ends_with(".png") { return "image/png" }
+  if path.ends_with(".gif") { return "image/gif" }
+  if path.ends_with(".mp4") { return "video/mp4" }
+  return "text/plain; charset=utf-8"
+}
+
+fn send_http_response(sock, status: Number, status_text: str, ctype: str, body) {
+  mut raw_body = Bytes()
+  if type(body) == "Bytes" {
+    raw_body = body
+  } else {
+    raw_body = Bytes(str(body))
+  }
+  imut head = "HTTP/1.1 {status} {status_text}\r\n" +
+              "Content-Type: {ctype}\r\n" +
+              "Content-Length: {len(raw_body)}\r\n" +
+              "Cache-Control: no-store, no-cache, must-revalidate\r\n" +
+              "Connection: close\r\n\r\n"
+  sock.send(Bytes(head) + raw_body)
+  sock.close()
+}
+
+fn ws_broadcast(&app, payload: Object) {
+  imut frame = ltext_os.ws_encode(ltext_os.json_stringify(payload))
+  for c in app.clients {
+    if c.is_ws and c.sock.is_open() {
+      c.sock.send(frame)
+    }
+  }
+}
+
+fn ws_send_client(client, payload: Object) {
+  if client.is_ws and client.sock.is_open() {
+    client.sock.send(ltext_os.ws_encode(ltext_os.json_stringify(payload)))
+  }
+}
+
+fn write_server_lock(port: Number) {
+  imut info = {
+    pid: sys.pid(),
+    port: port,
+    version: LTEXT_VERSION,
+    startedAt: int(time())
+  }
+  write_file("{ltext_home_dir()}/server.json", ltext_os.json_stringify(info, true) + "\n")
+}
+
+fn sanitize_snap_label(label: str): str {
+  mut out = ""
+  for ch in label.lower() {
+    if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") {
+      out = out + ch
+    } else if len(out) > 0 and not out.ends_with("_") {
+      out = out + "_"
+    }
+  }
+  while out.ends_with("_") {
+    out = out.slice(0, len(out) - 1)
+  }
+  if out == "" { return "update" }
+  return out
+}
+
+fn capture_timelapse_frame(&app, label: str, target_wid: Number = 0): Object {
+  app.pending_snap_at = 0.0
+  mut wid = app.win_id
+  if target_wid > 0 { wid = target_wid }
+  if wid <= 0 {
+    return {ok: false, error: "No native window active"}
+  }
+  imut tdir = "{app.app_dir}/timelapse"
+  if not fs.exists(tdir) { fs.make_dir(tdir) }
+  app.snap_seq += 1
+  imut seq_s = pad_seq(app.snap_seq)
+  imut clean_lbl = sanitize_snap_label(label)
+  imut fname = "frame_{seq_s}_{clean_lbl}.png"
+  imut fpath = "{tdir}/{fname}"
+  imut ok = ltext_os.window_snapshot(wid, fpath, 1920)
+  app.last_snap_file = fname
+  ws_broadcast(&app, {type: "timelapse_captured", seq: app.snap_seq, name: fname, ok: ok})
+  return {ok: ok, seq: app.snap_seq, file: fpath, name: fname, winId: wid}
+}
+
+fn schedule_auto_timelapse(&app, label: str, delay_sec: Number = 0.55) {
+  if app.win_id <= 0 { return }
+  app.pending_snap_label = label
+  app.pending_snap_at = now() + delay_sec
+}
+
+fn build_init_payload(&app): Object {
+  imut disabled = get(app.session, "disabledPlugins", [])
+  return {
+    type: "init",
+    version: LTEXT_VERSION,
+    prefs: app.prefs,
+    session: app.session,
+    workspaceTree: scan_workspace_tree(str(get(app.session, "workspaceDir", app.app_dir))),
+    plugins: list_all_plugins(&app.js_plugins, disabled),
+    hotCount: app.hot_count,
+    snapSeq: app.snap_seq,
+    lastSnapFile: app.last_snap_file
+  }
+}
+
+fn upsert_tab_in_session(&session, tab: Object) {
+  mut tabs = get(session, "tabs", [])
+  imut fpath = str(get(tab, "filePath", ""))
+  imut tid = str(get(tab, "id", ""))
+  mut found = false
+  mut i = 0
+  while i < len(tabs) {
+    imut existing = tabs[i]
+    if (tid != "" and str(get(existing, "id", "")) == tid) or (fpath != "" and str(get(existing, "filePath", "")) == fpath) {
+      tabs[i] = tab
+      session["activeTabId"] = str(get(tab, "id", tid))
+      found = true
+      break
+    }
+    i += 1
+  }
+  if not found {
+    tabs.push(tab)
+    session["activeTabId"] = str(get(tab, "id", ""))
+  }
+  session["tabs"] = tabs
+
+  if fpath != "" {
+    mut rec = get(session, "recentFiles", [])
+    mut filtered = str[]
+    filtered.push(fpath)
+    for r in rec {
+      if str(r) != fpath and len(filtered) < 16 { filtered.push(str(r)) }
+    }
+    session["recentFiles"] = filtered
+  }
+}
+
+fn dispatch_rpc(&app, method: str, params: Object): Object {
+  if method == "app.getInit" {
+    return build_init_payload(&app)
+  }
+
+  if method == "session.sync" {
+    if has(params, "session") {
+      imut incoming = params.session
+      for k, v in incoming { app.session[k] = v }
+      persist_session_state(&app.session)
+    }
+    if has(params, "prefs") {
+      for k, v in params.prefs { app.prefs[k] = v }
+      save_preferences(app.prefs)
+    }
+    return {ok: true}
+  }
+
+  if method == "prefs.update" {
+    for k, v in params { app.prefs[k] = v }
+    save_preferences(app.prefs)
+    if app.win_id > 0 and has(params, "theme") {
+      imut th = str(params.theme)
+      imut is_light = (th == "Classic Light" or th == "Solarized Light")
+      if is_light {
+        ltext_os.window_set_appearance(app.win_id, false, 0.965, 0.969, 0.976)
+      } else {
+        ltext_os.window_set_appearance(app.win_id, true, 0.118, 0.125, 0.133)
+      }
+    }
+    return {ok: true, prefs: app.prefs}
+  }
+
+  if method == "file.openPath" {
+    imut path = str(get(params, "path", ""))
+    imut res = open_text_file(path)
+    if get(res, "ok", false) {
+      upsert_tab_in_session(&app.session, res.tab)
+      persist_session_state(&app.session)
+    }
+    return res
+  }
+
+  if method == "file.openDialog" {
+    imut picked = ltext_os.dialog_open({files: true, folders: false, multiple: true, title: "Open File in Lube Text"})
+    mut opened_tabs = []
+    for p in picked {
+      imut res = open_text_file(str(p))
+      if get(res, "ok", false) {
+        upsert_tab_in_session(&app.session, res.tab)
+        opened_tabs.push(res.tab)
+      }
+    }
+    if len(opened_tabs) > 0 { persist_session_state(&app.session) }
+    return {ok: true, tabs: opened_tabs, activeTabId: get(app.session, "activeTabId", "")}
+  }
+
+  if method == "file.openWorkspaceDialog" {
+    imut picked = ltext_os.dialog_open({files: false, folders: true, multiple: false, title: "Open Folder as Workspace"})
+    if len(picked) > 0 {
+      imut wdir = str(picked[0])
+      app.session["workspaceDir"] = wdir
+      app.session["leftDock"] = "workspace"
+      persist_session_state(&app.session)
+      return {ok: true, workspaceDir: wdir, tree: scan_workspace_tree(wdir)}
+    }
+    return {ok: false, cancelled: true}
+  }
+
+  if method == "workspace.setDir" {
+    imut wdir = str(get(params, "dir", app.app_dir))
+    if fs.exists(wdir) and fs.is_dir(wdir) {
+      app.session["workspaceDir"] = wdir
+      persist_session_state(&app.session)
+      return {ok: true, workspaceDir: wdir, tree: scan_workspace_tree(wdir)}
+    }
+    return {ok: false, error: "Directory not found: {wdir}"}
+  }
+
+  if method == "file.save" {
+    mut path = str(get(params, "filePath", ""))
+    imut def_name = str(get(params, "title", "new_1.txt")).replace(" ", "_")
+    imut force_dialog = get(params, "saveAs", false)
+    if path == "" or force_dialog {
+      path = ltext_os.dialog_save({title: "Save File As", defaultName: def_name})
+      if path == "" { return {ok: false, cancelled: true} }
+    }
+    imut content = str(get(params, "content", ""))
+    imut enc = str(get(params, "encoding", "UTF-8"))
+    imut eol = str(get(params, "eol", "Unix (LF)"))
+    imut wres = save_text_file(path, content, enc, eol)
+    if not get(wres, "ok", false) {
+      return {ok: false, error: "Failed to write {path}"}
+    }
+    imut parts = path.split("/")
+    imut fname = parts[len(parts) - 1]
+    return {
+      ok: true,
+      filePath: path,
+      title: fname,
+      language: detect_lang_from_name(fname),
+      bytesWritten: get(wres, "bytesWritten", 0)
+    }
+  }
+
+  if method == "file.reloadFromDisk" {
+    imut path = str(get(params, "filePath", ""))
+    if path == "" or not fs.exists(path) {
+      return {ok: false, error: "File not saved on disk yet"}
+    }
+    return ltext_os.file_inspect_read(path)
+  }
+
+  if method == "file.tailPoll" {
+    imut path = str(get(params, "filePath", ""))
+    imut prev_mt = get(params, "lastMtime", 0)
+    if path == "" or not fs.exists(path) { return {ok: false} }
+    imut mt = ltext_os.mtime_ms(path)
+    if mt > prev_mt {
+      mut r = ltext_os.file_inspect_read(path)
+      r["mtime"] = mt
+      r["changed"] = true
+      return r
+    }
+    return {ok: true, changed: false, mtime: mt}
+  }
+
+  if method == "file.exportPdf" {
+    mut path = str(get(params, "path", ""))
+    if path == "" {
+      path = ltext_os.dialog_save({title: "Export Document to Vector PDF", defaultName: "LubeText_Export.pdf"})
+      if path == "" { return {ok: false, cancelled: true} }
+    }
+    if app.win_id <= 0 { return {ok: false, error: "No active native window"} }
+    imut ok = ltext_os.window_export_pdf(app.win_id, path)
+    return {ok: ok, path: path}
+  }
+
+  if method == "search.findInFiles" {
+    mut dir = str(get(params, "dir", ""))
+    if dir == "" { dir = str(get(app.session, "workspaceDir", app.app_dir)) }
+    return ltext_os.find_in_files({
+      dir: dir,
+      query: str(get(params, "query", "")),
+      replacement: str(get(params, "replacement", "")),
+      filters: str(get(params, "filters", "*")),
+      doReplace: get(params, "doReplace", false),
+      matchCase: get(params, "matchCase", false),
+      wholeWord: get(params, "wholeWord", false),
+      useRegex: get(params, "useRegex", false),
+      recursive: get(params, "recursive", true)
+    })
+  }
+
+  if method == "hex.slice" {
+    imut txt = str(get(params, "content", ""))
+    imut offset = int(get(params, "offset", 0))
+    imut max_rows = int(get(params, "maxRows", 96))
+    return ltext_os.hex_dump_slice(txt, offset, max_rows)
+  }
+
+  if method == "tools.hashText" {
+    return ltext_os.hash_text(str(get(params, "text", "")))
+  }
+
+  if method == "tools.hashFile" {
+    imut p = str(get(params, "path", ""))
+    if p == "" {
+      imut picked = ltext_os.dialog_open({files: true, folders: false, multiple: false, title: "Select File to Hash"})
+      if len(picked) == 0 { return {ok: false, cancelled: true} }
+      imut fp = str(picked[0])
+      mut r = ltext_os.hash_file(fp)
+      r["ok"] = true
+      r["path"] = fp
+      return r
+    }
+    if not fs.exists(p) { return {ok: false, error: "File not found: {p}"} }
+    mut r = ltext_os.hash_file(p)
+    r["ok"] = true
+    r["path"] = p
+    return r
+  }
+
+  if method == "tools.benchmark" {
+    return run_speed_benchmark(app.app_dir)
+  }
+
+  if method == "compare.diff" {
+    return compute_line_diff(
+      str(get(params, "leftText", "")),
+      str(get(params, "rightText", "")),
+      str(get(params, "leftTitle", "Left")),
+      str(get(params, "rightTitle", "Right"))
+    )
+  }
+
+  if method == "run.exec" {
+    imut cmd = str(get(params, "cmd", ""))
+    mut cwd = str(get(params, "cwd", ""))
+    if cwd == "" { cwd = str(get(app.session, "workspaceDir", app.app_dir)) }
+    return ltext_os.exec_command(cmd, cwd)
+  }
+
+  if method == "plugins.list" {
+    imut disabled = get(app.session, "disabledPlugins", [])
+    return list_all_plugins(&app.js_plugins, disabled)
+  }
+
+  if method == "plugins.exec" {
+    return execute_any_plugin(
+      &app.js_plugins,
+      str(get(params, "pluginId", "")),
+      str(get(params, "cmdId", "")),
+      str(get(params, "docText", "")),
+      str(get(params, "selText", "")),
+      str(get(params, "filePath", "")),
+      str(get(params, "param", ""))
+    )
+  }
+
+  if method == "plugins.setEnabled" {
+    imut pid = str(get(params, "pluginId", ""))
+    imut en = get(params, "enabled", true)
+    ltext_os.npp_plugin_set_enabled(pid, en)
+    if has(app.js_plugins, pid) {
+      mut jp = app.js_plugins[pid]
+      jp["enabled"] = en
+      app.js_plugins[pid] = jp
+    }
+    mut dis = str[]
+    for d in get(app.session, "disabledPlugins", []) {
+      if str(d) != pid { dis.push(str(d)) }
+    }
+    if not en { dis.push(pid) }
+    app.session["disabledPlugins"] = dis
+    persist_session_state(&app.session)
+    return list_all_plugins(&app.js_plugins, dis)
+  }
+
+  if method == "plugins.install" {
+    imut fname = str(get(params, "filename", "custom_plugin.js"))
+    imut script = str(get(params, "script", ""))
+    imut ires = install_marketplace_or_custom_plugin(&app.js_plugins, fname, script)
+    imut disabled = get(app.session, "disabledPlugins", [])
+    return {ok: get(ires, "ok", false), catalog: list_all_plugins(&app.js_plugins, disabled)}
+  }
+
+  if method == "clipboard.set" {
+    imut txt = str(get(params, "text", ""))
+    return {ok: ltext_os.clipboard_set(txt)}
+  }
+
+  if method == "clipboard.get" {
+    return {ok: true, text: ltext_os.clipboard_get()}
+  }
+
+  if method == "timelapse.capture" {
+    imut lbl = str(get(params, "label", "manual_capture"))
+    return capture_timelapse_frame(&app, lbl)
+  }
+
+  return {ok: false, error: "Unknown RPC method: {method}"}
+}
+
+fn handle_ws_rpc(&app, &client, msg: Object) {
+  imut req_id = get(msg, "id", 0)
+  imut method = str(get(msg, "method", ""))
+  imut params = get(msg, "params", {})
+  mut result = {}
+  try {
+    result = dispatch_rpc(&app, method, params)
+  } catch err {
+    result = {ok: false, error: str(err)}
+  }
+  ws_send_client(client, {type: "rpc_result", id: req_id, result: result})
+}
+
+fn handle_http_request(&app, &client, head: str, body_bytes: Bytes) {
+  imut lines = head.split("\r\n")
+  if len(lines) == 0 {
+    client.sock.close()
+    return
+  }
+  imut req_parts = lines[0].split(" ")
+  if len(req_parts) < 2 {
+    client.sock.close()
+    return
+  }
+  imut http_method = req_parts[0]
+  mut url_path = req_parts[1]
+  mut query_str = ""
+  imut q_idx = url_path.index_of("?")
+  if q_idx >= 0 {
+    query_str = url_path.slice(q_idx + 1)
+    url_path = url_path.slice(0, q_idx)
+  }
+
+  // WebSocket Upgrade
+  mut ws_key = ""
+  for ln in lines {
+    if ln.lower().starts_with("sec-websocket-key:") {
+      ws_key = ln.slice(18).trim()
+    }
+  }
+  if ws_key != "" {
+    imut accept = ltext_os.ws_accept_key(ws_key)
+    imut hs = "HTTP/1.1 101 Switching Protocols\r\n" +
+              "Upgrade: websocket\r\n" +
+              "Connection: Upgrade\r\n" +
+              "Sec-WebSocket-Accept: {accept}\r\n\r\n"
+    client.sock.send(Bytes(hs))
+    client.is_ws = true
+    client.buf = Bytes()
+    ws_send_client(client, build_init_payload(&app))
+    return
+  }
+
+  if url_path == "/__ltext/health" {
+    imut h = ltext_os.json_stringify({
+      ok: true,
+      version: LTEXT_VERSION,
+      winId: app.win_id,
+      hotCount: app.hot_count,
+      snapSeq: app.snap_seq
+    })
+    send_http_response(client.sock, 200, "OK", "application/json", h)
+    return
+  }
+
+  if url_path == "/__ltext/snapshot" {
+    mut lbl = "api_snap"
+    for kv in query_str.split("&") {
+      if kv.starts_with("label=") { lbl = kv.slice(6) }
+    }
+    imut sres = capture_timelapse_frame(&app, lbl)
+    send_http_response(client.sock, 200, "OK", "application/json", ltext_os.json_stringify(sres))
+    return
+  }
+
+  if url_path == "/__ltext/eval" and http_method == "POST" {
+    imut js_code = body_bytes.decode()
+    mut ok = false
+    if app.win_id > 0 {
+      ok = ltext_os.window_eval(app.win_id, js_code)
+    }
+    send_http_response(client.sock, 200, "OK", "application/json", ltext_os.json_stringify({ok: ok}))
+    return
+  }
+
+  if url_path == "/__ltext/rpc" and http_method == "POST" {
+    imut req = ltext_os.json_parse(body_bytes.decode(), {})
+    imut method = str(get(req, "method", ""))
+    imut params = get(req, "params", {})
+    mut res = {}
+    try {
+      res = dispatch_rpc(&app, method, params)
+    } catch err {
+      res = {ok: false, error: str(err)}
+    }
+    send_http_response(client.sock, 200, "OK", "application/json", ltext_os.json_stringify(res))
+    return
+  }
+
+  // Serve UI static assets
+  mut rel = url_path
+  if rel == "/" { rel = "/index.html" }
+  if rel.index_of("..") >= 0 {
+    send_http_response(client.sock, 403, "Forbidden", "text/plain", "Forbidden")
+    return
+  }
+  mut disk_path = "{app.app_dir}/ui{rel}"
+  if rel.starts_with("/resources/") {
+    disk_path = "{app.app_dir}{rel}"
+  }
+  if fs.exists(disk_path) and not fs.is_dir(disk_path) {
+    send_http_response(client.sock, 200, "OK", content_type_for(disk_path), fs.read_bytes(disk_path))
+  } else {
+    send_http_response(client.sock, 404, "Not Found", "text/plain", "Not Found: {rel}")
+  }
+}
+
+fn step_server(&app) {
+  if app.pending_snap_at > 0.0 and now() >= app.pending_snap_at {
+    capture_timelapse_frame(&app, app.pending_snap_label)
+  }
+
+  for sock in app.server_sock.accept() {
+    app.clients.push({sock: sock, is_ws: false, buf: Bytes()})
+  }
+
+  if len(app.clients) == 0 { return }
+
+  mut i = 0
+  while i < len(app.clients) {
+    mut c = app.clients[i]
+    if c.sock.is_open() {
+      imut chunk = c.sock.receive()
+      if len(chunk) > 0 { c.buf = c.buf + chunk }
+      if not c.is_ws and len(c.buf) > 0 {
+        imut raw_txt = c.buf.decode()
+        imut sep_idx = raw_txt.index_of("\r\n\r\n")
+        if sep_idx >= 0 {
+          imut head = raw_txt.slice(0, sep_idx)
+          imut head_byte_len = len(Bytes(head + "\r\n\r\n"))
+          imut rest = c.buf.slice(head_byte_len)
+          mut need_len = 0
+          for hln in head.split("\r\n") {
+            if hln.lower().starts_with("content-length:") {
+              need_len = Number(hln.slice(15).trim(), 0)
+            }
+          }
+          if len(rest) >= need_len {
+            handle_http_request(&app, &c, head, rest)
+          }
+        }
+      }
+      if c.is_ws and len(c.buf) > 0 {
+        imut dec = ltext_os.ws_decode(c.buf)
+        if dec.consumed > 0 {
+          c.buf = c.buf.slice(dec.consumed)
+          for fr in dec.frames {
+            if fr.opcode == 8 {
+              c.sock.close()
+            } else if fr.opcode == 9 {
+              c.sock.send(ltext_os.ws_encode(fr.data, 10))
+            } else if fr.opcode == 1 and fr.text != "" {
+              try {
+                imut msg = ltext_os.json_parse(fr.text, {})
+                handle_ws_rpc(&app, &c, msg)
+              } catch err {
+                print("ltext rpc error:", err)
+              }
+            }
+          }
+        }
+      }
+    }
+    app.clients[i] = c
+    i += 1
+  }
+  app.clients = app.clients.filter(fn(c) => c.sock.is_open())
+}
+
+fn scan_ui_mtimes(ui_dir: str): Object {
+  mut m = {}
+  if not fs.exists(ui_dir) { return m }
+  for name in fs.list_dir(ui_dir) {
+    imut full = "{ui_dir}/{name}"
+    if not fs.is_dir(full) {
+      m[name] = ltext_os.mtime_ms(full)
+    }
+  }
+  return m
+}
+
+fn poll_hot_reload(&app) {
+  imut t = now()
+  if t - app.last_hot_check < 0.14 { return }
+  app.last_hot_check = t
+
+  mut lube_changed = str[]
+  try {
+    lube_changed = hot_reload()
+  } catch err {
+    print("hot_reload error:", err)
+  }
+  if len(lube_changed) > 0 {
+    app.hot_count += 1
+    if app.win_id > 0 {
+      try { ltext_os.menu_set(build_native_menus()) } catch _ {}
+    }
+    ws_broadcast(&app, build_init_payload(&app))
+    if get(app.prefs, "timelapseOnHotReload", false) and app.auto_hot_snap {
+      imut parts = lube_changed[0].split("/")
+      schedule_auto_timelapse(&app, "hot_" + parts[len(parts) - 1], 0.55)
+    }
+  }
+
+  imut cur_ui = scan_ui_mtimes("{app.app_dir}/ui")
+  mut css_changed = str[]
+  mut js_changed = str[]
+  for fname, mt in cur_ui {
+    imut prev_mt = get(app.ui_mtimes, fname, 0)
+    if not has(app.ui_mtimes, fname) or mt > prev_mt {
+      if fname.ends_with(".css") {
+        css_changed.push(fname)
+      } else {
+        js_changed.push(fname)
+      }
+    }
+  }
+  app.ui_mtimes = cur_ui
+
+  if len(css_changed) > 0 and len(js_changed) == 0 {
+    app.hot_count += 1
+    ws_broadcast(&app, {type: "hot_reload", target: "css", files: css_changed, count: app.hot_count})
+    if get(app.prefs, "timelapseOnHotReload", false) and app.auto_hot_snap {
+      schedule_auto_timelapse(&app, "hot_" + css_changed[0], 0.55)
+    }
+  } else if len(js_changed) > 0 {
+    app.hot_count += 1
+    if app.win_id > 0 {
+      ltext_os.window_action(app.win_id, "reload")
+    } else {
+      ws_broadcast(&app, {type: "hot_reload", target: "ui", files: js_changed + css_changed, count: app.hot_count})
+    }
+    if get(app.prefs, "timelapseOnHotReload", false) and app.auto_hot_snap {
+      schedule_auto_timelapse(&app, "hot_" + js_changed[0], 0.65)
+    }
+  }
+}

@@ -1,0 +1,180 @@
+// cli.lube - Headless CLI Modes (open at line/col, multi-threaded find, hash, plugins, bench, status)
+import fs
+import sys
+import ltext_os
+import "state"
+import "text_ops"
+
+fn parse_cli_args(raw_args: List): Object {
+  mut mode = "gui"
+  mut dev = false
+  mut web_only = false
+  mut port = 0
+  mut start_line = 0
+  mut start_col = 0
+  mut read_only = false
+  mut paths = str[]
+  mut query = ""
+  mut search_dir = "."
+  mut filters = "*"
+  mut use_regex = false
+  mut match_case = false
+  mut whole_word = false
+
+  mut i = 0
+  while i < len(raw_args) {
+    imut a = str(raw_args[i])
+    if a == "-v" or a == "--version" {
+      mode = "version"
+    } else if a == "-h" or a == "--help" {
+      mode = "help"
+    } else if a == "-s" or a == "--status" {
+      mode = "status"
+    } else if a == "--dev" or a == "--hot" {
+      dev = true
+    } else if a == "--web" {
+      web_only = true
+    } else if a == "-ro" or a == "--readonly" {
+      read_only = true
+    } else if a.starts_with("-n") and len(a) > 2 {
+      start_line = int(Number(a.slice(2), 1))
+    } else if a.starts_with("-c") and len(a) > 2 {
+      start_col = int(Number(a.slice(2), 1))
+    } else if a == "--port" and i + 1 < len(raw_args) {
+      i += 1
+      port = int(Number(raw_args[i], 0))
+    } else if i == 0 and (a == "find" or a == "hash" or a == "plugins" or a == "bench") {
+      mode = a
+    } else if mode == "find" {
+      if a == "--regex" { use_regex = true }
+      else if a == "--case" { match_case = true }
+      else if a == "--word" { whole_word = true }
+      else if a == "--filter" and i + 1 < len(raw_args) {
+        i += 1
+        filters = str(raw_args[i])
+      } else if query == "" {
+        query = a
+      } else {
+        search_dir = a
+      }
+    } else if mode == "hash" {
+      paths.push(a)
+    } else if not a.starts_with("-") {
+      paths.push(a)
+    }
+    i += 1
+  }
+
+  return {
+    mode: mode,
+    dev: dev,
+    web_only: web_only,
+    port: port,
+    start_line: start_line,
+    start_col: start_col,
+    read_only: read_only,
+    paths: paths,
+    query: query,
+    search_dir: search_dir,
+    filters: filters,
+    use_regex: use_regex,
+    match_case: match_case,
+    whole_word: whole_word
+  }
+}
+
+fn print_cli_version() {
+  print("Lube Text (ltext) v{LTEXT_VERSION} - Super-Fast 100% Notepad++ Port with Native C99 & JSC Plugins")
+}
+
+fn print_cli_help() {
+  print_cli_version()
+  print("")
+  print("Usage:")
+  print("  ltext [options] [files...]               Open Lube Text native workbench (optional -n<line> -c<col> -ro)")
+  print("  ltext find <query> [dir] [flags]         Multi-threaded C99 Find in Files (--regex --case --word --filter \"*.c\")")
+  print("  ltext hash <file_or_text>                Compute MD5, SHA-1, SHA-256 & SHA-512 digests via CommonCrypto")
+  print("  ltext plugins                            List installed Native C99 (.dylib) & JavaScriptCore (.js) plugins")
+  print("  ltext bench                              Run 100,000-line file & C99 plugin speed benchmark")
+  print("  ltext --status | --version | --help      Show running workbench status, version, or help")
+}
+
+fn print_cli_status() {
+  imut p = "{ltext_home_dir()}/server.json"
+  if fs.exists(p) {
+    print(read_file(p).trim())
+  } else {
+    print("Lube Text: no active server lock found in {p}")
+  }
+}
+
+fn execute_cli_find(opts: Object): Number {
+  if opts.query == "" {
+    print("Usage: ltext find <query> [dir] [--regex] [--case] [--word] [--filter \"*.c;*.lube\"]")
+    return 1
+  }
+  imut res = ltext_os.find_in_files({
+    dir: opts.search_dir,
+    query: opts.query,
+    filters: opts.filters,
+    useRegex: opts.use_regex,
+    matchCase: opts.match_case,
+    wholeWord: opts.whole_word,
+    recursive: true
+  })
+  if not get(res, "ok", false) {
+    print("Error:", get(res, "error", "find failed"))
+    return 1
+  }
+  for h in get(res, "hits", []) {
+    print("{h.file}:{h.line}:{h.col}: {h.preview}")
+  }
+  print("---")
+  print("Matched {res.hitCount} hits across {res.filesMatched}/{res.filesScanned} files in {res.elapsedMs} ms")
+  return 0
+}
+
+fn execute_cli_hash(opts: Object): Number {
+  if len(opts.paths) == 0 {
+    print("Usage: ltext hash <file_or_text>")
+    return 1
+  }
+  imut target = str(opts.paths[0])
+  mut res = {}
+  mut kind = "text"
+  if fs.exists(target) and not fs.is_dir(target) {
+    res = ltext_os.hash_file(target)
+    kind = "file"
+  } else {
+    res = ltext_os.hash_text(target)
+  }
+  print("Source ({kind}): {target}")
+  print("MD5    : {get(res, 'md5', '')}")
+  print("SHA-1  : {get(res, 'sha1', '')}")
+  print("SHA-256: {get(res, 'sha256', '')}")
+  print("SHA-512: {get(res, 'sha512', '')}")
+  return 0
+}
+
+fn execute_cli_plugins(app_dir: str): Number {
+  mut js_reg = init_ltext_plugins(app_dir, [])
+  imut catalog = list_all_plugins(&js_reg, [])
+  print("Installed Lube Text Plugins ({len(catalog.installed)}):")
+  for p in catalog.installed {
+    imut cmds = get(p, "commands", [])
+    print("  - {p.name} v{p.version} [{p.runtime}] ({len(cmds)} commands) :: {p.description}")
+  }
+  return 0
+}
+
+fn execute_cli_bench(app_dir: str): Number {
+  mut _js_reg = init_ltext_plugins(app_dir, [])
+  imut b = run_speed_benchmark(app_dir)
+  print("Lube Text (ltext) C99 + Virtualized Engine Benchmark:")
+  print("  100,000-line ({b.benchBytes} B) Multi-Encoding Inspect+Read : {b.read100kMs} ms")
+  print("  Multi-Threaded C99 Find in Files ({b.fifFiles} files, {b.fifHits} hits) : {b.fifMs} ms")
+  print("  Native C99 dlopen Plugin (MIME Tools Base64 ~86 KB)        : {b.pluginB64Ms} ms")
+  print("  Zero-Copy 16-Byte Hex-Editor Slice ({b.hexTotalRows} rows)          : {b.hexSliceMs} ms")
+  print("  SHA-256 Digest : {b.sha256}")
+  return 0
+}

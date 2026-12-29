@@ -11,7 +11,14 @@ fn ltext_home_dir(): str {
     if not fs.exists(env_h) { fs.make_dir(env_h) }
     return env_h
   }
-  imut home = sys.env("HOME", "/tmp")
+  mut home = sys.env("HOME", "")
+  if home == "" or not fs.exists(home) {
+    home = sys.env("USERPROFILE", "")
+  }
+  if home == "" or not fs.exists(home) {
+    home = "/tmp"
+    if not fs.exists(home) { fs.make_dir(home) }
+  }
   imut d = "{home}/.ltext"
   if not fs.exists(d) { fs.make_dir(d) }
   imut bdir = "{d}/backup"

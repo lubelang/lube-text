@@ -1698,8 +1698,16 @@ static LubeValue fn_npp_js_plugin_exec(LubeVM *vm, int argc, const LubeValue *ar
     fclose(fp);
     sbuf_free(&js);
 
-    char cmd[640];
+    char cmd[768];
+#ifdef _WIN32
+    if (_access("C:\\Program Files\\nodejs\\node.exe", 0) == 0) {
+        snprintf(cmd, sizeof(cmd), "\"\"C:\\Program Files\\nodejs\\node.exe\" \"%s\" 2>NUL\"", tmp_js);
+    } else {
+        snprintf(cmd, sizeof(cmd), "node \"%s\" 2>NUL", tmp_js);
+    }
+#else
     snprintf(cmd, sizeof(cmd), "node \"%s\" 2>/dev/null", tmp_js);
+#endif
     FILE *pp = popen(cmd, "r");
     SBuf rbuf;
     sbuf_init_cap(&rbuf, 1024);
@@ -1732,9 +1740,15 @@ static LubeValue fn_exec_command(LubeVM *vm, int argc, const LubeValue *argv) {
     SBuf full_cmd;
     sbuf_init(&full_cmd);
     if (cwd && cwd[0]) {
+#ifdef _WIN32
+        sbuf_puts(&full_cmd, "cd /d \"");
+        sbuf_puts(&full_cmd, cwd);
+        sbuf_puts(&full_cmd, "\" 2>NUL && ");
+#else
         sbuf_puts(&full_cmd, "cd \"");
         sbuf_puts(&full_cmd, cwd);
         sbuf_puts(&full_cmd, "\" 2>/dev/null && ");
+#endif
     }
     sbuf_puts(&full_cmd, "( ");
     sbuf_puts(&full_cmd, cmd);

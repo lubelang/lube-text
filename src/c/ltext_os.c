@@ -2678,6 +2678,30 @@ static void enrich_macos_gui_path(void) {
 #endif
 }
 
+static LubeValue fn_ensure_dir(LubeVM *vm, int argc, const LubeValue *argv) {
+    (void)argc;
+    const char *given = lube->str(argv[0], NULL);
+    if (!given || !given[0]) return lube->boolean(0);
+    char buf[1024];
+    snprintf(buf, sizeof(buf), "%s", given);
+    size_t len = strlen(buf);
+    size_t start = (len >= 3 && buf[1] == ':' && (buf[2] == '/' || buf[2] == '\\')) ? 3 : 1;
+    for (size_t i = start; i <= len; i++) {
+        if (i < len && buf[i] != '/' && buf[i] != '\\') continue;
+        char c = buf[i];
+        buf[i] = '\0';
+#ifdef _WIN32
+        CreateDirectoryA(buf, NULL);
+#else
+        mkdir(buf, 0755);
+#endif
+        buf[i] = c;
+    }
+    struct stat st;
+    int ok = (stat(given, &st) == 0 && S_ISDIR(st.st_mode));
+    return lube->boolean(ok);
+}
+
 LUBE_PLUGIN(ltext_os) {
     lube = api;
     if (api->version < 2) return -1;
@@ -2696,6 +2720,7 @@ LUBE_PLUGIN(ltext_os) {
     lube->function(plugin, "ws_encode", fn_ws_encode, 1, 2);
     lube->function(plugin, "ws_decode", fn_ws_decode, 1, 1);
     lube->function(plugin, "mtime_ms", fn_mtime_ms, 1, 1);
+    lube->function(plugin, "ensure_dir", fn_ensure_dir, 1, 1);
 
     lube->function(plugin, "file_inspect_read", fn_file_inspect_read, 1, 1);
     lube->function(plugin, "file_write_encoded", fn_file_write_encoded, 2, 4);

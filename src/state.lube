@@ -8,7 +8,7 @@ imut LTEXT_VERSION = "0.1.0"
 fn ltext_home_dir(): str {
   imut env_h = sys.env("LTEXT_HOME", "")
   if env_h != "" {
-    if not fs.exists(env_h) { fs.make_dir(env_h) }
+    ltext_os.ensure_dir(env_h)
     return env_h
   }
   mut home = sys.env("HOME", "")
@@ -17,14 +17,12 @@ fn ltext_home_dir(): str {
   }
   if home == "" or not fs.exists(home) {
     home = "/tmp"
-    if not fs.exists(home) { fs.make_dir(home) }
+    ltext_os.ensure_dir(home)
   }
   imut d = "{home}/.ltext"
-  if not fs.exists(d) { fs.make_dir(d) }
-  imut bdir = "{d}/backup"
-  if not fs.exists(bdir) { fs.make_dir(bdir) }
-  imut pdir = "{d}/plugins"
-  if not fs.exists(pdir) { fs.make_dir(pdir) }
+  ltext_os.ensure_dir(d)
+  ltext_os.ensure_dir("{d}/backup")
+  ltext_os.ensure_dir("{d}/plugins")
   return d
 }
 

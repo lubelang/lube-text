@@ -22,7 +22,7 @@ fn check(cond: Bool, name: str) {
 
 imut APP_DIR = sys.cwd()
 imut TMP_DIR = "/tmp/ltext_e2e_" + str(sys.pid())
-if not fs.exists(TMP_DIR) { fs.make_dir(TMP_DIR) }
+ltext_os.ensure_dir(TMP_DIR)
 
 print("=== Lube Text (ltext) End-to-End & Speed Parity Suite ===")
 
@@ -58,8 +58,7 @@ check(get(r_ansi, "encoding", "") == "ANSI" and get(r_ansi, "text", "") == sampl
 // 2. Multi-Threaded C99 Find in Files & Replace in Files
 print("\n[2/7] Multi-Threaded C99 Find in Files & Replace in Files (POSIX ERE Regex)...")
 imut fif_dir = "{TMP_DIR}/fif_tree"
-fs.make_dir(fif_dir)
-fs.make_dir("{fif_dir}/sub")
+ltext_os.ensure_dir("{fif_dir}/sub")
 write_file("{fif_dir}/a.c", "int alpha_token = 42;\nint other = 7;\n")
 write_file("{fif_dir}/sub/b.c", "// alpha_token in nested C file\nint alpha_token_extra = 99;\n")
 write_file("{fif_dir}/sub/ignore.md", "alpha_token in markdown\n")

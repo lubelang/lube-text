@@ -1,11 +1,11 @@
 # Lube Text (ltext) - Ultra-Fast 100% Notepad++ Port with Native C99 & JS Plugin Engine in Lube
 VERSION  := 0.1.0
 LUBE_DIR ?= /Volumes/1tb_External/dev/lube
-LUBE     := $(LUBE_DIR)/lube
+LUBE      = $(LUBE_DIR)/lube$(EXE)
 CC       ?= cc
 CFLAGS   ?= -O3 -std=c99 -Wall -Wextra -Wno-unused-parameter
 
-APP_BUNDLE := /Applications/Lube Text.app
+APP_BUNDLE ?= /Applications/Lube Text.app
 LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 REQ_PLUGINS := fs net sys ltext_os
 NPP_C_PLUGINS := npp_mimetools npp_converter npp_hextools
@@ -23,7 +23,7 @@ else ifneq (,$(filter MINGW% MSYS% CYGWIN%,$(UNAME)))
   EXE          := .exe
   PLUGIN_EXT   := .dll
   PLUGIN_FLAGS := -shared -static-libgcc
-  OS_LIBS      := -lz -ltre -lpthread
+  OS_LIBS      := -lz -lsystre -ltre -lintl -liconv -lpthread
   NPP_LIBS     := -lz
 else
   PLUGIN_EXT   := .so

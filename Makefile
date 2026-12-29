@@ -59,7 +59,11 @@ plugins_npp/%$(PLUGIN_EXT): plugins_npp/%.c src/c/ltext_plugin_sdk.h | plugins
 	$(CC) $(CFLAGS) $(PLUGIN_FLAGS) -Isrc/c -o $@ $< $(NPP_LIBS)
 
 build: plugin npp-plugins sync-plugins
-	LUBE_PLUGINS="plugins" LUBE_SRC="$(LUBE_DIR)/src" $(LUBE) --build --small src/main.lube -o ltext$(EXE)
+	rm -rf .build_plugins && mkdir -p .build_plugins
+	cp -f plugins/*$(PLUGIN_EXT) .build_plugins/
+	rm -f plugins/ltext_os$(PLUGIN_EXT)
+	LUBE_PLUGINS=".build_plugins" LUBE_SRC="$(LUBE_DIR)/src" $(LUBE) --build --small src/main.lube -o ltext$(EXE)
+	rm -rf .build_plugins
 	chmod +x ltext$(EXE)
 
 app: build

@@ -38,6 +38,14 @@
    - **MarkdownViewer++ (`markdown_viewer.js`)**: Live GFM Markdown preview dock and HTML exporter.
 3. **Built-in Ecosystem Engines**: **ComparePlus** (side-by-side Myers/LCS diff) and **NppExec** (interactive subprocess runner with `$(FULL_CURRENT_PATH)` expansion).
 
+## Quick Install (macOS & POSIX)
+
+```bash
+curl -fsSL https://lubelang.org/install-ltext.sh | sh
+```
+
+Or download the signed macOS `.dmg` (`3.1 MB`) directly from [GitHub Releases](https://github.com/lubelang/lube-text/releases/tag/v0.1.0) or explore the live 27-step timelapse at [https://lubelang.org/lube-text](https://lubelang.org/lube-text).
+
 ## Build, Run & CLI Usage
 
 ```bash

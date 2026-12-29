@@ -1,5 +1,5 @@
 # Lube Text (ltext) - Ultra-Fast 100% Notepad++ Port with Native C99 & JS Plugin Engine in Lube
-VERSION  := 0.1.0
+VERSION  := 0.1.1
 LUBE_DIR ?= /Volumes/1tb_External/dev/lube
 LUBE      = $(LUBE_DIR)/lube$(EXE)
 CC       ?= cc
@@ -63,6 +63,7 @@ build: plugin npp-plugins sync-plugins
 	cp -f plugins/*$(PLUGIN_EXT) .build_plugins/
 	rm -f plugins/ltext_os$(PLUGIN_EXT)
 	LUBE_PLUGINS=".build_plugins" LUBE_SRC="$(LUBE_DIR)/src" $(LUBE) --build --small src/main.lube -o ltext$(EXE)
+	cp -f .build_plugins/ltext_os$(PLUGIN_EXT) plugins/
 	rm -rf .build_plugins
 	chmod +x ltext$(EXE)
 
@@ -81,7 +82,7 @@ ifeq ($(UNAME),Darwin)
 	cp -f plugins_npp/* "$(APP_BUNDLE)/Contents/Resources/app/plugins_npp/"
 	if [ -f resources/LubeText.icns ]; then cp -f resources/LubeText.icns "$(APP_BUNDLE)/Contents/Resources/LubeText.icns"; fi
 	rsync -a --delete ui "$(APP_BUNDLE)/Contents/Resources/app/"
-	if [ -d resources ]; then rsync -a --delete resources "$(APP_BUNDLE)/Contents/Resources/app/"; fi
+	if [ -d resources ]; then rsync -a --delete --exclude='*.icns' resources "$(APP_BUNDLE)/Contents/Resources/app/" && ln -sf ../../LubeText.icns "$(APP_BUNDLE)/Contents/Resources/app/resources/LubeText.icns"; fi
 	@printf '%s\n' \
 		'#!/bin/sh' \
 		'set -e' \

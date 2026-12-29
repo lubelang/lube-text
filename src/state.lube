@@ -3,7 +3,7 @@ import fs
 import sys
 import ltext_os
 
-imut LTEXT_VERSION = "0.1.0"
+imut LTEXT_VERSION = "0.1.1"
 
 fn ltext_home_dir(): str {
   imut env_h = sys.env("LTEXT_HOME", "")

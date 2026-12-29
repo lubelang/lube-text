@@ -12,15 +12,24 @@ NPP_C_PLUGINS := npp_mimetools npp_converter npp_hextools
 
 UNAME := $(shell uname -s 2>/dev/null)
 ARCH  := $(shell uname -m 2>/dev/null)
+EXE   :=
+NPP_LIBS := -lz
 ifeq ($(UNAME),Darwin)
   CFLAGS       += -fblocks
   PLUGIN_EXT   := .dylib
   PLUGIN_FLAGS := -dynamiclib -Wl,-undefined,dynamic_lookup
   OS_LIBS      := -framework AppKit -framework WebKit -framework Foundation -framework JavaScriptCore -lz
+else ifneq (,$(filter MINGW% MSYS% CYGWIN%,$(UNAME)))
+  EXE          := .exe
+  PLUGIN_EXT   := .dll
+  PLUGIN_FLAGS := -shared -static-libgcc
+  OS_LIBS      := -lz -ltre -lpthread
+  NPP_LIBS     := -lz
 else
   PLUGIN_EXT   := .so
   PLUGIN_FLAGS := -shared -fPIC
-  OS_LIBS      := -lz -lpthread -ldl
+  OS_LIBS      := -lz -lpthread -ldl -lm
+  NPP_LIBS     := -lz -lm
 endif
 
 NPP_PLUGIN_TARGETS := $(patsubst %,plugins_npp/%$(PLUGIN_EXT),$(NPP_C_PLUGINS))
@@ -47,11 +56,11 @@ plugins/ltext_os$(PLUGIN_EXT): src/c/ltext_os.c src/c/ltext_plugin_sdk.h | plugi
 npp-plugins: $(NPP_PLUGIN_TARGETS)
 
 plugins_npp/%$(PLUGIN_EXT): plugins_npp/%.c src/c/ltext_plugin_sdk.h | plugins
-	$(CC) $(CFLAGS) $(PLUGIN_FLAGS) -Isrc/c -o $@ $< -lz
+	$(CC) $(CFLAGS) $(PLUGIN_FLAGS) -Isrc/c -o $@ $< $(NPP_LIBS)
 
 build: plugin npp-plugins sync-plugins
-	LUBE_PLUGINS="$(CURDIR)/plugins:$(LUBE_DIR)/plugins" LUBE_SRC="$(LUBE_DIR)/src" $(LUBE) --build --small src/main.lube -o ltext
-	chmod +x ltext
+	LUBE_PLUGINS="plugins" LUBE_SRC="$(LUBE_DIR)/src" $(LUBE) --build --small src/main.lube -o ltext$(EXE)
+	chmod +x ltext$(EXE)
 
 app: build
 ifeq ($(UNAME),Darwin)
@@ -175,10 +184,10 @@ dist: app
 	rm -rf /tmp/ltext_dmg_stage /tmp/ltext_tar_stage
 
 hot: plugin npp-plugins sync-plugins
-	LUBE_PLUGINS="$(CURDIR)/plugins:$(LUBE_DIR)/plugins" $(LUBE) --hot src/main.lube --dev
+	LUBE_PLUGINS="plugins" $(LUBE) --hot src/main.lube --dev
 
 test: plugin npp-plugins sync-plugins
-	LUBE_PLUGINS="$(CURDIR)/plugins:$(LUBE_DIR)/plugins" $(LUBE) tests/run_e2e_tests.lube
+	LUBE_PLUGINS="plugins" $(LUBE) tests/run_e2e_tests.lube
 
 timelapse:
 	@if ls timelapse/frame_*.png >/dev/null 2>&1; then \

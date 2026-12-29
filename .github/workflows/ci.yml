@@ -1,0 +1,194 @@
+name: CI & Multi-Platform Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies & build Lube toolchain
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q zlib1g-dev
+          git clone --depth 1 https://github.com/lubelang/lube.git "$RUNNER_TEMP/lube"
+          make -C "$RUNNER_TEMP/lube" -j4
+      - name: Build Lube Text & run E2E suite
+        run: |
+          make LUBE_DIR="$RUNNER_TEMP/lube"
+          ./ltext --version
+          ./ltext plugins
+          ./ltext hash "abc"
+          make test LUBE_DIR="$RUNNER_TEMP/lube"
+      - name: Package Linux (${{ matrix.arch }}) archive
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          case "$VER" in [0-9]*) ;; *) VER="0.1.0" ;; esac
+          PKG="ltext-${VER}-linux-${{ matrix.arch }}"
+          strip ltext plugins/*.so plugins_npp/*.so || true
+          mkdir -p "stage/${PKG}/plugins" "stage/${PKG}/plugins_npp"
+          cp -f ltext README.md LICENSE "stage/${PKG}/"
+          cp -f plugins/*.so "stage/${PKG}/plugins/"
+          cp -f plugins_npp/* "stage/${PKG}/plugins_npp/"
+          cp -R ui resources "stage/${PKG}/"
+          tar -C stage -czf "${PKG}.tar.gz" "${PKG}"
+          mkdir -p artifacts && mv "${PKG}.tar.gz" artifacts/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ltext-linux-${{ matrix.arch }}
+          path: artifacts/*.tar.gz
+
+  macos:
+    name: macOS (arm64, x86_64 & Universal .dmg)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Universal Lube toolchain (arm64 + x86_64)
+        run: |
+          git clone --depth 1 https://github.com/lubelang/lube.git "$RUNNER_TEMP/lube"
+          CFLAGS="-O3 -arch arm64 -arch x86_64" LDFLAGS="-arch arm64 -arch x86_64" make -C "$RUNNER_TEMP/lube" -j4
+      - name: Build & test arm64, x86_64, and Universal macOS bundles
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          case "$VER" in [0-9]*) ;; *) VER="0.1.0" ;; esac
+          mkdir -p artifacts
+
+          # 1. Native Apple Silicon (arm64) build + test + .dmg + .tar.gz
+          make clean
+          CFLAGS="-O3 -std=c99 -Wall -Wextra -Wno-unused-parameter -arch arm64" \
+            LUBE_NATIVE_CFLAGS="-arch arm64" \
+            make LUBE_DIR="$RUNNER_TEMP/lube" VERSION="$VER" all test dist
+          cp -f dist/LubeText-${VER}-macos-*.dmg "artifacts/LubeText-${VER}-macos-arm64.dmg"
+          cp -f dist/ltext-${VER}-macos-*.tar.gz "artifacts/ltext-${VER}-macos-arm64.tar.gz"
+
+          # 2. Intel (x86_64) CLI & plugin tarball
+          make clean
+          CFLAGS="-O3 -std=c99 -Wall -Wextra -Wno-unused-parameter -arch x86_64" \
+            LUBE_NATIVE_CFLAGS="-arch x86_64" \
+            make LUBE_DIR="$RUNNER_TEMP/lube" VERSION="$VER" all
+          PKGX="ltext-${VER}-macos-x86_64"
+          mkdir -p "stage/${PKGX}/plugins" "stage/${PKGX}/plugins_npp"
+          cp -f ltext README.md LICENSE "stage/${PKGX}/"
+          cp -f plugins/*.dylib "stage/${PKGX}/plugins/"
+          cp -f plugins_npp/* "stage/${PKGX}/plugins_npp/"
+          cp -R ui resources "stage/${PKGX}/"
+          tar -C stage -czf "artifacts/${PKGX}.tar.gz" "${PKGX}"
+
+          # 3. Universal (arm64 + x86_64) signed .app/.dmg & tarball
+          make clean
+          CFLAGS="-O3 -std=c99 -Wall -Wextra -Wno-unused-parameter -arch arm64 -arch x86_64" \
+            LUBE_NATIVE_CFLAGS="-arch arm64 -arch x86_64" \
+            make LUBE_DIR="$RUNNER_TEMP/lube" VERSION="$VER" all app
+          lipo -info ltext plugins/ltext_os.dylib plugins_npp/npp_mimetools.dylib
+          mkdir -p dmg_univ
+          cp -R "/Applications/Lube Text.app" dmg_univ/
+          ln -s /Applications dmg_univ/Applications
+          hdiutil create -volname "Lube Text" -srcfolder dmg_univ -ov -format UDZO "artifacts/LubeText-${VER}-macos-universal.dmg" >/dev/null
+          PKGU="ltext-${VER}-macos-universal"
+          mkdir -p "stage/${PKGU}/plugins" "stage/${PKGU}/plugins_npp"
+          cp -f ltext README.md LICENSE "stage/${PKGU}/"
+          cp -f plugins/*.dylib "stage/${PKGU}/plugins/"
+          cp -f plugins_npp/* "stage/${PKGU}/plugins_npp/"
+          cp -R ui resources "stage/${PKGU}/"
+          tar -C stage -czf "artifacts/${PKGU}.tar.gz" "${PKGU}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ltext-macos
+          path: artifacts/*
+
+  windows:
+    name: Windows (x86_64)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: make zip git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libsystre
+      - name: Build Lube toolchain & Lube Text on Windows
+        run: |
+          LUBE_TMP="/tmp/lube-win"
+          rm -rf "$LUBE_TMP"
+          git clone --depth 1 https://github.com/lubelang/lube.git "$LUBE_TMP"
+          LDFLAGS="-static -s" make -C "$LUBE_TMP" -j4
+          LUBE_NATIVE_CFLAGS="-static-libgcc" make LUBE_DIR="$LUBE_TMP"
+          for dll in $(ldd ltext.exe plugins/*.dll plugins_npp/*.dll | awk '/\/ucrt64\/bin\// {print $3}' | sort -u); do
+            cp -f "$dll" ./
+            cp -f "$dll" plugins/
+          done
+          ./ltext.exe --version
+          ./ltext.exe plugins
+          ./ltext.exe hash "abc"
+          make test LUBE_DIR="$LUBE_TMP"
+      - name: Package Windows (x86_64) zip
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          case "$VER" in [0-9]*) ;; *) VER="0.1.0" ;; esac
+          PKG="ltext-${VER}-windows-x86_64"
+          strip ltext.exe plugins/*.dll plugins_npp/*.dll || true
+          mkdir -p "stage/${PKG}/plugins" "stage/${PKG}/plugins_npp"
+          cp -f ltext.exe README.md LICENSE "stage/${PKG}/"
+          for f in *.dll; do [ -f "$f" ] && cp -f "$f" "stage/${PKG}/"; done
+          cp -f plugins/*.dll "stage/${PKG}/plugins/"
+          cp -f plugins_npp/* "stage/${PKG}/plugins_npp/"
+          cp -R ui resources "stage/${PKG}/"
+          mkdir -p artifacts
+          (cd stage && zip -qr "../artifacts/${PKG}.zip" "${PKG}")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ltext-windows-x86_64
+          path: artifacts/*.zip
+
+  release:
+    name: Publish Multi-Platform Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt & Deploy GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release_assets
+          rm -f SHA256SUMS.txt
+          shasum -a 256 * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber *
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --title "Lube Text (ltext) ${GITHUB_REF_NAME}" --generate-notes *
+          fi

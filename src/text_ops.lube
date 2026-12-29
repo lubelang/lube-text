@@ -79,7 +79,7 @@ fn load_plugins_from_dir(dir: str, &js_registry) {
     imut nm = str(raw_nm)
     imut full = "{dir}/{nm}"
     if fs.is_dir(full) { continue }
-    if nm.ends_with(".dylib") or nm.ends_with(".so") {
+    if nm.ends_with(".dylib") or nm.ends_with(".so") or nm.ends_with(".dll") {
       try {
         ltext_os.npp_plugin_load(full)
       } catch _ {}

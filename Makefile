@@ -1,5 +1,5 @@
 # Lube Text (ltext) - Ultra-Fast 100% Notepad++ Port with Native C99 & JS Plugin Engine in Lube
-VERSION  := 0.1.1
+VERSION  := 0.1.2
 LUBE_DIR ?= /Volumes/1tb_External/dev/lube
 LUBE      = $(LUBE_DIR)/lube$(EXE)
 CC       ?= cc

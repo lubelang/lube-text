@@ -44,7 +44,7 @@ window.LTextDocks = (() => {
               <button class="lt-btn" style="padding:1px 6px;font-size:10px" onclick="LTextApp.S.session.leftDock='';LTextApp.render()">&times;</button>
             </div>
           </div>
-          <div class="lt-dock-body">
+          <div class="lt-dock-body" data-dock-scroll="left:workspace">
             ${renderTreeNodes(S.workspaceTree || [], 0, cur ? cur.filePath : '')}
           </div>
         </div>
@@ -58,7 +58,7 @@ window.LTextDocks = (() => {
             <span>DOCUMENT LIST (${(S.session.tabs || []).length})</span>
             <button class="lt-btn" style="padding:1px 6px;font-size:10px" onclick="LTextApp.S.session.leftDock='';LTextApp.render()">&times;</button>
           </div>
-          <div class="lt-dock-body">
+          <div class="lt-dock-body" data-dock-scroll="left:docList">
             ${(S.session.tabs || []).map(t => `
               <div class="lt-tree-row ${cur && cur.id === t.id ? 'active' : ''}" data-tab-id="${t.id}" style="justify-content:space-between">
                 <span style="display:flex;align-items:center;gap:6px;overflow:hidden">
@@ -104,7 +104,7 @@ window.LTextDocks = (() => {
             <span>FUNCTION LIST (${syms.length})</span>
             <button class="lt-btn" style="padding:1px 6px;font-size:10px" onclick="LTextApp.S.session.rightDock='';LTextApp.render()">&times;</button>
           </div>
-          <div class="lt-dock-body">
+          <div class="lt-dock-body" data-dock-scroll="right:functionList">
             ${syms.length ? syms.map(s => `
               <div class="lt-tree-row" onclick="LTextDocks.jumpToLine(${s.line})">
                 <span class="lt-fn-badge">${LTextSyntax.escHtml(s.kind)}</span>
@@ -125,7 +125,7 @@ window.LTextDocks = (() => {
             <span>CLIPBOARD HISTORY (${items.length})</span>
             <button class="lt-btn" style="padding:1px 6px;font-size:10px" onclick="LTextApp.S.session.rightDock='';LTextApp.render()">&times;</button>
           </div>
-          <div class="lt-dock-body">
+          <div class="lt-dock-body" data-dock-scroll="right:clipboard">
             ${items.map((txt, idx) => `
               <div class="lt-tree-row" onclick="LTextDocks.insertClipboardIdx(${idx})" title="Click to insert into editor">
                 <span class="lt-fn-badge">#${idx + 1}</span>
@@ -151,7 +151,7 @@ window.LTextDocks = (() => {
             <span>CHARACTER PANEL (ASCII)</span>
             <button class="lt-btn" style="padding:1px 6px;font-size:10px" onclick="LTextApp.S.session.rightDock='';LTextApp.render()">&times;</button>
           </div>
-          <div class="lt-dock-body">
+          <div class="lt-dock-body" data-dock-scroll="right:charPanel">
             <table class="npp-ptable">
               <thead><tr><th>Dec</th><th>Hex</th><th>Char</th></tr></thead>
               <tbody>${rows.join('')}</tbody>
@@ -168,7 +168,7 @@ window.LTextDocks = (() => {
             <span>${LTextSyntax.escHtml(S.pluginDockTitle || 'PLUGIN INSPECTOR')}</span>
             <button class="lt-btn" style="padding:1px 6px;font-size:10px" onclick="LTextApp.S.session.rightDock='';LTextApp.render()">&times;</button>
           </div>
-          <div class="lt-dock-body">${S.pluginDockHtml || ''}</div>
+          <div class="lt-dock-body" data-dock-scroll="right:pluginDock">${S.pluginDockHtml || ''}</div>
         </div>
       `;
     }
@@ -186,7 +186,7 @@ window.LTextDocks = (() => {
             <span>SEARCH RESULTS</span>
             <button class="lt-btn" style="padding:1px 6px;font-size:10px" onclick="LTextApp.S.session.bottomDock='';LTextApp.render()">&times;</button>
           </div>
-          <div class="lt-dock-body">
+          <div class="lt-dock-body" data-dock-scroll="bottom:searchResults">
             ${window.LTextSearch ? LTextSearch.renderResultsBody(S) : ''}
           </div>
         </div>
@@ -204,12 +204,12 @@ window.LTextDocks = (() => {
               <button class="lt-btn" style="padding:1px 6px;font-size:10px" onclick="LTextApp.S.session.bottomDock='';LTextApp.render()">&times;</button>
             </div>
           </div>
-          <div class="lt-dock-body" style="display:flex;flex-direction:column;gap:6px">
+          <div class="lt-dock-body" data-dock-scroll="bottom:nppExec" style="display:flex;flex-direction:column;gap:6px">
             <div style="display:flex;gap:6px">
               <input id="lt-nppexec-inp" class="lt-input" type="text" value="${LTextSyntax.escHtml(S.nppExecCmd)}" onkeydown="if(event.key==='Enter')LTextDocks.runNppExec()" placeholder="Shell / compiler command (supports $(FULL_CURRENT_PATH), $(CURRENT_DIRECTORY))..." />
               <button class="lt-btn primary" onclick="LTextDocks.runNppExec()">Execute</button>
             </div>
-            <pre style="flex:1;padding:8px;border-radius:5px;background:var(--bg-editor);border:1px solid var(--border-color);font-family:var(--ed-font);font-size:11.5px;overflow:auto;color:var(--fg-text);white-space:pre-wrap">${LTextSyntax.escHtml(S.nppExecOut || 'Ready. Press Execute or F6 to run commands in active workspace directory.')}</pre>
+            <pre data-dock-scroll="bottom:nppExec:out" style="flex:1;padding:8px;border-radius:5px;background:var(--bg-editor);border:1px solid var(--border-color);font-family:var(--ed-font);font-size:11.5px;overflow:auto;color:var(--fg-text);white-space:pre-wrap">${LTextSyntax.escHtml(S.nppExecOut || 'Ready. Press Execute or F6 to run commands in active workspace directory.')}</pre>
           </div>
         </div>
       `;
@@ -346,10 +346,10 @@ window.LTextDocks = (() => {
         ${d.mode === 'text' ? `
           <div class="lt-field-row">
             <label>Text :</label>
-            <input id="lt-ce-txt" class="lt-input" type="text" value="${LTextSyntax.escHtml(d.text || '')}" placeholder="Prefix or column string..." />
+            <input id="lt-ce-txt" class="lt-input" type="text" value="${LTextSyntax.escHtml(d.text || '')}" placeholder="Prefix or column string..." onkeydown="if(event.key==='Enter'){event.preventDefault();LTextDocks.applyColumnEditor();}" />
           </div>
         ` : `
-          <div class="lt-field-row"><label>Initial number :</label><input id="lt-ce-init" class="lt-input" type="number" value="${d.initNum ?? 1}" /></div>
+          <div class="lt-field-row"><label>Initial number :</label><input id="lt-ce-init" class="lt-input" type="number" value="${d.initNum ?? 1}" onkeydown="if(event.key==='Enter'){event.preventDefault();LTextDocks.applyColumnEditor();}" /></div>
           <div class="lt-field-row"><label>Increase by :</label><input id="lt-ce-step" class="lt-input" type="number" value="${d.stepNum ?? 1}" /></div>
           <div class="lt-field-row"><label>Repeat each :</label><input id="lt-ce-rep" class="lt-input" type="number" value="${d.repeatNum ?? 1}" /></div>
           <div class="lt-field-row">
@@ -575,6 +575,69 @@ editor.setText("// Generated " + new Date().toISOString() + "\\n" + editor.getTe
           <label class="lt-chk"><input type="checkbox" ${S.prefs.replaceTabsBySpaces?'checked':''} onchange="LTextApp.S.prefs.replaceTabsBySpaces=this.checked;LTextApp.render()" /> Replace Tab by Spaces</label>
         </div>
       `;
+    } else if (dlg === 'shortcutMapper') {
+      const filt = (d.filter || '').toLowerCase();
+      const rows = (LTextApp.getMenuCatalog ? LTextApp.getMenuCatalog() : [])
+        .flatMap(m => (m.items || []).filter(i => !i.sep && i.cmd).map(i => ({ menu: m.label, label: i.label, key: i.key || '', cmd: i.cmd })))
+        .filter(r => !filt || r.label.toLowerCase().includes(filt) || r.menu.toLowerCase().includes(filt) || r.key.toLowerCase().includes(filt) || r.cmd.toLowerCase().includes(filt));
+      title = 'Shortcut Mapper & Command Palette';
+      body = `
+        <div class="lt-field-row">
+          <label>Filter :</label>
+          <input id="lt-sm-filter" class="lt-input" type="text" placeholder="Filter by command, menu, or shortcut..." value="${LTextSyntax.escHtml(d.filter || '')}" oninput="LTextDocks.filterShortcuts(this.value)" />
+        </div>
+        <div style="max-height:360px;overflow:auto;border:1px solid var(--border-color);border-radius:6px">
+          <table class="npp-ptable">
+            <thead><tr><th>Category</th><th>Command</th><th>Shortcut</th><th>Run</th></tr></thead>
+            <tbody>
+              ${rows.map(r => `
+                <tr>
+                  <td><span class="lt-fn-badge">${LTextSyntax.escHtml(r.menu)}</span></td>
+                  <td>${LTextSyntax.escHtml(r.label)}</td>
+                  <td><code>${LTextSyntax.escHtml(r.key || '-')}</code></td>
+                  <td><button class="lt-btn" style="padding:2px 8px;font-size:11px" onclick="LTextApp.S.activeDialog=null;LTextApp.execCommand('${LTextSyntax.escHtml(r.cmd)}')">Run</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    } else if (dlg === 'tabManager') {
+      const tabs = S.session.tabs || [];
+      const cur = LTextApp.activeTab();
+      title = `Windows / Tab Manager (${tabs.length} open buffers)`;
+      body = `
+        <div style="max-height:360px;overflow:auto;border:1px solid var(--border-color);border-radius:6px">
+          <table class="npp-ptable">
+            <thead><tr><th>Name</th><th>Path / Status</th><th>Lang</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${tabs.map(t => `
+                <tr>
+                  <td><strong>${t.pinned ? '&#9733; ' : ''}${LTextSyntax.escHtml(t.title)}</strong>${t.dirty ? ' <span style="color:var(--accent)">*</span>' : ''}</td>
+                  <td style="font-size:11px;color:var(--fg-muted)">${LTextSyntax.escHtml(t.filePath || '(Unsaved Buffer)')}</td>
+                  <td><span class="lt-fn-badge">${LTextSyntax.escHtml(t.language)}</span></td>
+                  <td style="white-space:nowrap">
+                    <button class="lt-btn ${cur && cur.id === t.id ? 'primary' : ''}" style="padding:2px 7px;font-size:11px" onclick="LTextApp.S.session.activeTabId='${t.id}';LTextApp.S.activeDialog=null;LTextApp.render()">Activate</button>
+                    <button class="lt-btn" style="padding:2px 7px;font-size:11px" onclick="LTextApp.execCommand('file.closeTabById',{id:'${t.id}'})">Close</button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    } else if (dlg === 'prompt') {
+      title = LTextSyntax.escHtml(d.title || 'Input');
+      body = `
+        <div class="lt-field-row">
+          <label>${LTextSyntax.escHtml(d.label || 'Value :')}</label>
+          <input id="lt-prompt-inp" class="lt-input" type="text" placeholder="${LTextSyntax.escHtml(d.placeholder || '')}" value="${LTextSyntax.escHtml(d.value || '')}" onkeydown="if(event.key==='Enter'){event.preventDefault();LTextDocks.submitPrompt();}" />
+        </div>
+        <div class="lt-btn-row">
+          <button class="lt-btn" onclick="LTextApp.S.activeDialog=null;LTextApp.render()">Cancel</button>
+          <button class="lt-btn primary" onclick="LTextDocks.submitPrompt()">${LTextSyntax.escHtml(d.submitLabel || 'OK')}</button>
+        </div>
+      `;
     } else if (dlg === 'about') {
       title = 'About Lube Text (ltext)';
       body = `
@@ -746,7 +809,7 @@ editor.setText("// Generated " + new Date().toISOString() + "\\n" + editor.getTe
       };
       LTextApp.S.session.udls = [u];
       const t = LTextApp.activeTab();
-      if (t) { t.language = u.name; LTextApp.TabCache.delete(t.id); }
+      if (t) { t.language = u.name; LTextApp.getTabCache(t); }
       LTextApp.S.activeDialog = null;
       LTextApp.scheduleSessionSync();
       LTextApp.toast(`Applied User Defined Language "${u.name}"`);
@@ -786,7 +849,11 @@ editor.setText("// Generated " + new Date().toISOString() + "\\n" + editor.getTe
       for (let i = 0; i < runs; i++) {
         for (const st of steps) {
           if (st.op === 'cmd') await LTextCommands.handle(st.command);
-          else if (st.op === 'linePrefix' && tab && !tab.readOnly) {
+          else if (st.op === 'insertText' && tab && !tab.readOnly) {
+            S._replayingMacro = true;
+            try { LTextEditor.insertTextAtCursor(S, st.text || ''); }
+            finally { S._replayingMacro = false; }
+          } else if (st.op === 'linePrefix' && tab && !tab.readOnly) {
             const r = Math.max(0, Math.min((tab.cursorLine || 1) - 1, cache.lines.length - 1));
             cache.lines[r] = (st.text || '') + (cache.lines[r] || '');
             tab.cursorLine = Math.min(cache.lines.length, r + 2);
@@ -795,6 +862,28 @@ editor.setText("// Generated " + new Date().toISOString() + "\\n" + editor.getTe
       }
       if (tab) LTextEditor.commitLinesToTab(S, tab, cache);
       LTextApp.toast(`Executed macro ${runs} times`);
+    },
+    filterShortcuts: (val) => {
+      LTextApp.S.dialogData.filter = val;
+      const inp = document.getElementById('lt-sm-filter');
+      const pos = inp ? inp.selectionStart : val.length;
+      LTextApp.render();
+      const after = document.getElementById('lt-sm-filter');
+      if (after) { after.focus(); after.setSelectionRange(pos, pos); }
+    },
+    openPrompt: ({ title, label, placeholder, value, submitLabel, onSubmit }) => {
+      LTextApp.S.activeDialog = 'prompt';
+      LTextApp.S.dialogData = { title, label, placeholder, value: value || '', submitLabel: submitLabel || 'OK', onSubmit };
+      if (LTextApp.resetModalFocus) LTextApp.resetModalFocus();
+      LTextApp.render();
+    },
+    submitPrompt: async () => {
+      const inp = document.getElementById('lt-prompt-inp');
+      const val = inp ? inp.value : '';
+      const fn = LTextApp.S.dialogData && LTextApp.S.dialogData.onSubmit;
+      LTextApp.S.activeDialog = null;
+      LTextApp.render();
+      if (fn) await fn(val);
     },
     applyGoto: () => {
       const ln = Number((document.getElementById('lt-goto-inp') || {}).value || 1);

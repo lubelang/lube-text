@@ -200,6 +200,7 @@ fn dispatch_rpc(&app, method: str, params: Object): Object {
   }
 
   if method == "file.openDialog" {
+    if app.win_id <= 0 { return {ok: false, cancelled: true, noNativeDialog: true} }
     imut picked = ltext_os.dialog_open({files: true, folders: false, multiple: true, title: "Open File in Lube Text"})
     mut opened_tabs = []
     for p in picked {
@@ -214,6 +215,7 @@ fn dispatch_rpc(&app, method: str, params: Object): Object {
   }
 
   if method == "file.openWorkspaceDialog" {
+    if app.win_id <= 0 { return {ok: false, cancelled: true, noNativeDialog: true} }
     imut picked = ltext_os.dialog_open({files: false, folders: true, multiple: false, title: "Open Folder as Workspace"})
     if len(picked) > 0 {
       imut wdir = str(picked[0])
@@ -237,9 +239,13 @@ fn dispatch_rpc(&app, method: str, params: Object): Object {
 
   if method == "file.save" {
     mut path = str(get(params, "filePath", ""))
+    imut explicit_target = str(get(params, "targetPath", ""))
     imut def_name = str(get(params, "title", "new_1.txt")).replace(" ", "_")
     imut force_dialog = get(params, "saveAs", false)
-    if path == "" or force_dialog {
+    if explicit_target != "" {
+      path = explicit_target
+    } else if path == "" or force_dialog {
+      if app.win_id <= 0 { return {ok: false, cancelled: true, noNativeDialog: true} }
       path = ltext_os.dialog_save({title: "Save File As", defaultName: def_name})
       if path == "" { return {ok: false, cancelled: true} }
     }
@@ -258,6 +264,27 @@ fn dispatch_rpc(&app, method: str, params: Object): Object {
       title: fname,
       language: detect_lang_from_name(fname),
       bytesWritten: get(wres, "bytesWritten", 0)
+    }
+  }
+
+  if method == "file.rename" {
+    imut old_path = str(get(params, "oldPath", ""))
+    imut new_path = str(get(params, "newPath", ""))
+    if new_path == "" { return {ok: false, error: "New file name or path is required"} }
+    if old_path != "" and old_path != new_path and fs.exists(old_path) {
+      try {
+        fs.rename_file(old_path, new_path)
+      } catch err {
+        return {ok: false, error: "Failed to rename {old_path}: {err}"}
+      }
+    }
+    imut parts = new_path.split("/")
+    imut fname = parts[len(parts) - 1]
+    return {
+      ok: true,
+      filePath: new_path,
+      title: fname,
+      language: detect_lang_from_name(fname)
     }
   }
 
@@ -284,12 +311,12 @@ fn dispatch_rpc(&app, method: str, params: Object): Object {
   }
 
   if method == "file.exportPdf" {
+    if app.win_id <= 0 { return {ok: false, error: "No active native window"} }
     mut path = str(get(params, "path", ""))
     if path == "" {
       path = ltext_os.dialog_save({title: "Export Document to Vector PDF", defaultName: "LubeText_Export.pdf"})
       if path == "" { return {ok: false, cancelled: true} }
     }
-    if app.win_id <= 0 { return {ok: false, error: "No active native window"} }
     imut ok = ltext_os.window_export_pdf(app.win_id, path)
     return {ok: ok, path: path}
   }
@@ -324,6 +351,7 @@ fn dispatch_rpc(&app, method: str, params: Object): Object {
   if method == "tools.hashFile" {
     imut p = str(get(params, "path", ""))
     if p == "" {
+      if app.win_id <= 0 { return {ok: false, cancelled: true, noNativeDialog: true} }
       imut picked = ltext_os.dialog_open({files: true, folders: false, multiple: false, title: "Select File to Hash"})
       if len(picked) == 0 { return {ok: false, cancelled: true} }
       imut fp = str(picked[0])

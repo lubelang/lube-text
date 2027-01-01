@@ -56,17 +56,27 @@ window.LTextSearch = (() => {
       return;
     }
 
-    // Current char offset
-    let curOff = 0;
-    const curR = Math.max(0, (tab.cursorLine || 1) - 1);
-    for (let i = 0; i < curR && i < cache.lines.length; i++) curOff += cache.lines[i].length + 1;
-    curOff += Math.max(0, (tab.cursorCol || 1) - 1);
+    // Current char offset (taking single-line selection into account so (1,1) doesn't skip index 0)
+    const offsetAt = (r0, c0) => {
+      let off = 0;
+      for (let i = 0; i < r0 && i < cache.lines.length; i++) off += cache.lines[i].length + 1;
+      return off + Math.max(0, c0);
+    };
+    const curOff = offsetAt(Math.max(0, (tab.cursorLine || 1) - 1), Math.max(0, (tab.cursorCol || 1) - 1));
+    let selMinOff = curOff;
+    if (cache.sel) {
+      let { r1, c1, r2, c2 } = cache.sel;
+      if (r1 > r2 || (r1 === r2 && c1 > c2)) { [r1, r2] = [r2, r1]; [c1, c2] = [c2, c1]; }
+      selMinOff = offsetAt(r1, c1);
+    }
 
     let pick = null;
     if (!backwards) {
-      pick = matches.find(x => x.idx > curOff) || (S.searchOpts.wrapAround ? matches[0] : null);
+      const minStart = cache.sel ? Math.max(curOff, selMinOff + 1) : curOff;
+      pick = matches.find(x => x.idx >= minStart) || (S.searchOpts.wrapAround ? matches[0] : null);
     } else {
-      pick = [...matches].reverse().find(x => x.idx + x.len < curOff) || (S.searchOpts.wrapAround ? matches[matches.length - 1] : null);
+      const maxEnd = cache.sel ? Math.min(curOff, selMinOff) : curOff;
+      pick = [...matches].reverse().find(x => x.idx + x.len <= maxEnd) || (S.searchOpts.wrapAround ? matches[matches.length - 1] : null);
     }
     if (!pick) {
       LTextApp.toast('Reached end of document');
@@ -155,7 +165,7 @@ window.LTextSearch = (() => {
       if (cnt > 0) {
         LTextEditor.recordUndoSnapshot(t, cache);
         t.content = (t.content || '').replace(rx, repRaw);
-        LTextApp.TabCache.delete(t.id);
+        LTextApp.getTabCache(t);
         t.dirty = true;
         changedDocs++;
         totalCount += allOccurrences ? cnt : 1;
@@ -251,22 +261,22 @@ window.LTextSearch = (() => {
         <div class="lt-dlg-body">
           <div class="lt-field-row">
             <label>Find what :</label>
-            <input id="lt-srch-q" class="lt-input" type="text" value="${LTextSyntax.escHtml(o.query || '')}" placeholder="Search token or POSIX regex..." />
+            <input id="lt-srch-q" class="lt-input" type="text" value="${LTextSyntax.escHtml(o.query || '')}" placeholder="Search token or POSIX regex..." oninput="LTextApp.S.searchOpts.query=this.value" onkeydown="if(event.key==='Enter'){event.preventDefault();event.shiftKey?LTextSearch.findPrev():LTextSearch.findNext();}" />
           </div>
           ${(tab === 'replace' || tab === 'fif') ? `
             <div class="lt-field-row">
               <label>Replace with :</label>
-              <input id="lt-srch-rep" class="lt-input" type="text" value="${LTextSyntax.escHtml(o.replace || '')}" placeholder="Replacement text..." />
+              <input id="lt-srch-rep" class="lt-input" type="text" value="${LTextSyntax.escHtml(o.replace || '')}" placeholder="Replacement text..." oninput="LTextApp.S.searchOpts.replace=this.value" onkeydown="if(event.key==='Enter'){event.preventDefault();event.altKey?LTextSearch.replaceAllCurrent():LTextSearch.replaceOne();}" />
             </div>
           ` : ''}
           ${tab === 'fif' ? `
             <div class="lt-field-row">
               <label>Filters :</label>
-              <input id="lt-srch-flt" class="lt-input" type="text" value="${LTextSyntax.escHtml(o.filters || '*')}" placeholder="*.c;*.h;*.lube;*.js" />
+              <input id="lt-srch-flt" class="lt-input" type="text" value="${LTextSyntax.escHtml(o.filters || '*')}" placeholder="*.c;*.h;*.lube;*.js" oninput="LTextApp.S.searchOpts.filters=this.value" />
             </div>
             <div class="lt-field-row">
               <label>Directory :</label>
-              <input id="lt-srch-dir" class="lt-input" type="text" value="${LTextSyntax.escHtml(o.dir || S.session.workspaceDir || '')}" />
+              <input id="lt-srch-dir" class="lt-input" type="text" value="${LTextSyntax.escHtml(o.dir || S.session.workspaceDir || '')}" oninput="LTextApp.S.searchOpts.dir=this.value" />
             </div>
           ` : ''}
           ${tab === 'mark' ? `

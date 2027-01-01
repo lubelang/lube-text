@@ -1,5 +1,35 @@
 // text_commands.js - Complete Notepad++ File, Edit, Line, Sort, Case, Blank, Column, Bookmark, Macro & Plugin Ops
 window.LTextCommands = (() => {
+  function setClipboardMirror(txt) {
+    const str = String(txt ?? '');
+    window._ltextClip = str;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(str).catch(() => {});
+    }
+    return LTextApp.rpc('clipboard.set', { text: str }).catch(() => ({ ok: false }));
+  }
+
+  async function readClipboardMirror() {
+    try {
+      const r = await LTextApp.rpc('clipboard.get');
+      if (r && typeof r.text === 'string' && r.text.length > 0) return r.text;
+    } catch (_) {}
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      try {
+        const t = await navigator.clipboard.readText();
+        if (typeof t === 'string' && t.length > 0) return t;
+      } catch (_) {}
+    }
+    return typeof window._ltextClip === 'string' ? window._ltextClip : '';
+  }
+
+  function pushClipHistory(S, txt) {
+    if (!txt) return;
+    S.session.clipboardHistory = (S.session.clipboardHistory || []).filter(x => x !== txt);
+    S.session.clipboardHistory.unshift(txt.slice(0, 4000));
+    if (S.session.clipboardHistory.length > 30) S.session.clipboardHistory.pop();
+  }
+
   function getSelectedText(tab, cache) {
     if (cache.colSel) {
       const r1 = Math.min(cache.colSel.r1, cache.colSel.r2);
@@ -136,7 +166,7 @@ window.LTextCommands = (() => {
     if (cmd.startsWith('lang.set.')) {
       if (tab) {
         tab.language = cmd.slice('lang.set.'.length);
-        LTextApp.TabCache.delete(tab.id);
+        LTextApp.getTabCache(tab);
         LTextApp.scheduleSessionSync();
         LTextApp.render();
       }
@@ -166,6 +196,19 @@ window.LTextCommands = (() => {
       }
       case 'file.open': {
         const res = await LTextApp.rpc('file.openDialog');
+        if (res && res.noNativeDialog && window.LTextDocks && LTextDocks.openPrompt) {
+          LTextDocks.openPrompt({
+            title: 'Open File',
+            label: 'File Path :',
+            placeholder: '/path/to/file.txt',
+            value: ((S.session.workspaceDir || '').replace(/\/$/, '')) + '/',
+            submitLabel: 'Open',
+            onSubmit: async (fp) => {
+              if (fp && fp.trim()) await handle('file.openPath', { path: fp.trim() });
+            }
+          });
+          return true;
+        }
         if (res && res.ok && res.tabs && res.tabs.length) {
           for (const nt of res.tabs) {
             const idx = S.session.tabs.findIndex(t => t.filePath && t.filePath === nt.filePath);
@@ -197,6 +240,27 @@ window.LTextCommands = (() => {
       }
       case 'file.openWorkspace': {
         const res = await LTextApp.rpc('file.openWorkspaceDialog');
+        if (res && res.noNativeDialog && window.LTextDocks && LTextDocks.openPrompt) {
+          LTextDocks.openPrompt({
+            title: 'Open Folder as Workspace',
+            label: 'Folder Path :',
+            placeholder: '/path/to/folder',
+            value: S.session.workspaceDir || '',
+            submitLabel: 'Open Folder',
+            onSubmit: async (dir) => {
+              const d = (dir || '').trim();
+              if (!d) return;
+              const wr = await LTextApp.rpc('workspace.setDir', { dir: d });
+              if (wr && wr.ok) {
+                S.session.workspaceDir = wr.workspaceDir;
+                S.workspaceTree = wr.tree || [];
+                S.session.leftDock = 'workspace';
+                LTextApp.render();
+              } else if (wr && wr.error) LTextApp.toast(wr.error);
+            }
+          });
+          return true;
+        }
         if (res && res.ok) {
           S.session.workspaceDir = res.workspaceDir;
           S.workspaceTree = res.tree || [];
@@ -205,27 +269,102 @@ window.LTextCommands = (() => {
         }
         return true;
       }
+  async function saveTabToDisk(S, tab, cache, opts = {}) {
+    if (!tab) return;
+    const { saveAs = false, copyOnly = false, targetPath = '' } = opts;
+    const res = await LTextApp.rpc('file.save', {
+      filePath: (saveAs || copyOnly) ? '' : (tab.filePath || ''),
+      targetPath,
+      title: tab.title,
+      content: tab.content || '',
+      encoding: tab.encoding,
+      eol: tab.eol,
+      saveAs: saveAs || copyOnly
+    });
+    if (res && res.noNativeDialog && !targetPath && window.LTextDocks && LTextDocks.openPrompt) {
+      const baseDir = (S.session.workspaceDir || '/tmp').replace(/\/$/, '');
+      const defFile = `${baseDir}/${(tab.title || 'new_1.txt').replace(/\s+/g, '_')}`;
+      LTextDocks.openPrompt({
+        title: copyOnly ? 'Save a Copy As' : 'Save File As',
+        label: 'Target Path :',
+        placeholder: '/path/to/file.txt',
+        value: tab.filePath || defFile,
+        submitLabel: copyOnly ? 'Save Copy' : 'Save',
+        onSubmit: async (chosenPath) => {
+          const p = (chosenPath || '').trim();
+          if (p) await saveTabToDisk(S, tab, cache, { saveAs, copyOnly, targetPath: p });
+        }
+      });
+      return;
+    }
+    if (res && res.ok) {
+      if (copyOnly) {
+        LTextApp.toast(`Saved copy: ${res.filePath} (${res.bytesWritten} B)`);
+        return;
+      }
+      tab.filePath = res.filePath;
+      tab.title = res.title;
+      tab.language = res.language || tab.language;
+      tab.dirty = false;
+      cache.modLines.forEach(l => cache.savedLines.add(l));
+      cache.modLines.clear();
+      LTextApp.scheduleSessionSync();
+      LTextApp.render();
+      LTextApp.toast(`Saved ${tab.title} (${res.bytesWritten} B • ${tab.encoding})`);
+    } else if (res && res.error) {
+      LTextApp.toast(res.error);
+    }
+  }
+
       case 'file.save':
       case 'file.saveAs': {
-        if (!tab) return true;
-        const res = await LTextApp.rpc('file.save', {
-          filePath: tab.filePath || '',
-          title: tab.title,
-          content: tab.content || '',
-          encoding: tab.encoding,
-          eol: tab.eol,
-          saveAs: cmd === 'file.saveAs'
+        const targetTab = (payload.id ? S.session.tabs.find(x => x.id === payload.id) : tab);
+        await saveTabToDisk(S, targetTab, LTextApp.getTabCache(targetTab), { saveAs: cmd === 'file.saveAs' });
+        return true;
+      }
+      case 'file.saveCopy': {
+        const targetTab = (payload.id ? S.session.tabs.find(x => x.id === payload.id) : tab);
+        await saveTabToDisk(S, targetTab, LTextApp.getTabCache(targetTab), { saveAs: true, copyOnly: true });
+        return true;
+      }
+      case 'file.rename': {
+        const targetTab = (payload.id ? S.session.tabs.find(x => x.id === payload.id) : tab);
+        if (!targetTab || !window.LTextDocks || !LTextDocks.openPrompt) return true;
+        LTextDocks.openPrompt({
+          title: 'Rename File / Buffer',
+          label: 'New Name / Path :',
+          placeholder: targetTab.filePath ? '/path/to/new_name.ext' : 'new_name.txt',
+          value: targetTab.filePath || targetTab.title,
+          submitLabel: 'Rename',
+          onSubmit: async (rawVal) => {
+            const val = (rawVal || '').trim();
+            if (!val) return;
+            let newPath = val;
+            if (targetTab.filePath && !val.includes('/')) {
+              const idx = targetTab.filePath.lastIndexOf('/');
+              newPath = (idx >= 0 ? targetTab.filePath.slice(0, idx + 1) : '') + val;
+            }
+            if (targetTab.filePath || newPath.includes('/')) {
+              const res = await LTextApp.rpc('file.rename', { oldPath: targetTab.filePath || '', newPath });
+              if (res && res.ok) {
+                targetTab.filePath = res.filePath;
+                targetTab.title = res.title;
+                targetTab.language = res.language || targetTab.language;
+                LTextApp.getTabCache(targetTab);
+                LTextApp.scheduleSessionSync();
+                LTextApp.render();
+                LTextApp.toast(`Renamed to ${targetTab.title}`);
+              } else if (res && res.error) {
+                LTextApp.toast(res.error);
+              }
+            } else {
+              targetTab.title = val;
+              LTextApp.scheduleSessionSync();
+              LTextApp.render();
+              LTextApp.toast(`Renamed buffer to ${targetTab.title}`);
+            }
+          }
         });
-        if (res && res.ok) {
-          tab.filePath = res.filePath;
-          tab.title = res.title;
-          tab.language = res.language || tab.language;
-          tab.dirty = false;
-          cache.modLines.forEach(l => cache.savedLines.add(l));
-          cache.modLines.clear();
-          LTextApp.scheduleSessionSync();
-          LTextApp.toast(`Saved ${tab.title} (${res.bytesWritten} B • ${tab.encoding})`);
-        }
         return true;
       }
       case 'file.saveAll': {
@@ -245,11 +384,19 @@ window.LTextCommands = (() => {
         if (!tab || !tab.filePath) { LTextApp.toast('Buffer has no disk path yet'); return true; }
         const res = await LTextApp.rpc('file.reloadFromDisk', { filePath: tab.filePath });
         if (res && res.ok) {
+          LTextEditor.recordUndoSnapshot(tab, cache);
           tab.content = res.text || '';
           tab.encoding = res.encoding || tab.encoding;
           tab.eol = res.eol || tab.eol;
           tab.dirty = false;
-          LTextApp.TabCache.delete(tab.id);
+          cache.modLines.clear();
+          cache.savedLines.clear();
+          cache.sel = null;
+          cache.colSel = null;
+          cache.extraCarets = [];
+          LTextApp.getTabCache(tab);
+          LTextApp.scheduleSessionSync();
+          LTextApp.render();
           LTextApp.toast(`Reloaded ${tab.title} from disk (${res.readMs.toFixed(2)} ms)`);
         }
         return true;
@@ -274,6 +421,14 @@ window.LTextCommands = (() => {
         }
         return true;
       }
+      case 'file.closeAll': {
+        for (const t of S.session.tabs) S.closedTabsStack.push(t);
+        S.session.tabs = [];
+        const n = S.session.nextUntitledNum || 1;
+        S.session.nextUntitledNum = n + 1;
+        createNewTabWithContent(S, `new ${n}`, '', 'Normal Text');
+        return true;
+      }
       case 'file.closeUnchanged': {
         S.session.tabs = S.session.tabs.filter(t => t.dirty || t.pinned);
         if (!S.session.tabs.length) createNewTabWithContent(S, 'new 1', '', 'Normal Text');
@@ -281,8 +436,30 @@ window.LTextCommands = (() => {
         return true;
       }
       case 'file.closeOthers': {
-        if (tab) {
-          S.session.tabs = S.session.tabs.filter(t => t.id === tab.id || t.pinned);
+        const keepId = payload.id || (tab && tab.id);
+        if (keepId) {
+          S.session.tabs = S.session.tabs.filter(t => t.id === keepId || t.pinned);
+          if (!S.session.tabs.find(t => t.id === S.session.activeTabId) && S.session.tabs.length) {
+            S.session.activeTabId = S.session.tabs[0].id;
+          }
+          LTextApp.scheduleSessionSync();
+          LTextApp.render();
+        }
+        return true;
+      }
+      case 'tab.togglePin': {
+        const t = (payload.id ? S.session.tabs.find(x => x.id === payload.id) : tab);
+        if (t) {
+          t.pinned = !t.pinned;
+          LTextApp.scheduleSessionSync();
+          LTextApp.render();
+        }
+        return true;
+      }
+      case 'tab.setColor': {
+        const t = (payload.id ? S.session.tabs.find(x => x.id === payload.id) : tab);
+        if (t && payload.color) {
+          t.tabColor = payload.color;
           LTextApp.scheduleSessionSync();
           LTextApp.render();
         }
@@ -310,27 +487,132 @@ window.LTextCommands = (() => {
       case 'edit.undo': {
         if (tab && cache.undoStack.length) {
           const snap = cache.undoStack.pop();
-          cache.redoStack.push({ content: tab.content, cursorLine: tab.cursorLine, cursorCol: tab.cursorCol });
+          cache.redoStack.push({
+            content: tab.content,
+            cursorLine: tab.cursorLine,
+            cursorCol: tab.cursorCol,
+            sel: cache.sel ? Object.assign({}, cache.sel) : null
+          });
           tab.content = snap.content;
           tab.cursorLine = snap.cursorLine;
           tab.cursorCol = snap.cursorCol;
-          LTextApp.TabCache.delete(tab.id);
+          tab.dirty = true;
+          cache.sel = snap.sel ? Object.assign({}, snap.sel) : null;
+          cache.colSel = null;
+          LTextApp.getTabCache(tab);
           LTextApp.scheduleSessionSync();
           LTextApp.render();
+          LTextEditor.scrollCaretIntoView(S);
+          LTextEditor.focusKeyInput();
         }
         return true;
       }
       case 'edit.redo': {
         if (tab && cache.redoStack.length) {
           const snap = cache.redoStack.pop();
-          cache.undoStack.push({ content: tab.content, cursorLine: tab.cursorLine, cursorCol: tab.cursorCol });
+          cache.undoStack.push({
+            content: tab.content,
+            cursorLine: tab.cursorLine,
+            cursorCol: tab.cursorCol,
+            sel: cache.sel ? Object.assign({}, cache.sel) : null
+          });
           tab.content = snap.content;
           tab.cursorLine = snap.cursorLine;
           tab.cursorCol = snap.cursorCol;
-          LTextApp.TabCache.delete(tab.id);
+          tab.dirty = true;
+          cache.sel = snap.sel ? Object.assign({}, snap.sel) : null;
+          cache.colSel = null;
+          LTextApp.getTabCache(tab);
           LTextApp.scheduleSessionSync();
           LTextApp.render();
+          LTextEditor.scrollCaretIntoView(S);
+          LTextEditor.focusKeyInput();
         }
+        return true;
+      }
+      case 'edit.copy':
+      case 'edit.cut': {
+        const isCut = cmd === 'edit.cut';
+        const ae = document.activeElement;
+        if (ae && ae.id !== 'lt-key-capture' && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) {
+          const st = ae.selectionStart ?? 0;
+          const en = ae.selectionEnd ?? 0;
+          if (en > st) {
+            const picked = ae.value.slice(st, en);
+            pushClipHistory(S, picked);
+            await setClipboardMirror(picked);
+            if (isCut && !ae.readOnly && !ae.disabled) {
+              ae.setRangeText('', st, en, 'end');
+              ae.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+          }
+          return true;
+        }
+        if (!tab) return true;
+        let copied = getSelectedText(tab, cache);
+        let didLineFallback = false;
+        if (!copied && !cache.sel && !cache.colSel) {
+          const r = Math.max(0, Math.min((tab.cursorLine || 1) - 1, cache.lines.length - 1));
+          copied = (cache.lines[r] || '') + '\n';
+          didLineFallback = true;
+        }
+        if (!copied) return true;
+        pushClipHistory(S, copied);
+        await setClipboardMirror(copied);
+        if (isCut && !tab.readOnly && !tab.hexMode) {
+          LTextEditor.recordUndoSnapshot(tab, cache);
+          if (didLineFallback) {
+            const r = Math.max(0, Math.min((tab.cursorLine || 1) - 1, cache.lines.length - 1));
+            if (cache.lines.length > 1) {
+              cache.lines.splice(r, 1);
+              if (r >= cache.lines.length) tab.cursorLine = cache.lines.length;
+            } else {
+              cache.lines[0] = '';
+            }
+            tab.cursorCol = 1;
+          } else {
+            LTextEditor.deleteActiveSelection(S, tab, cache);
+          }
+          LTextEditor.commitLinesToTab(S, tab, cache, Math.max(0, (tab.cursorLine || 1) - 1));
+          LTextApp.render();
+          LTextEditor.scrollCaretIntoView(S);
+        } else {
+          LTextApp.toast(`Copied ${copied.length} character${copied.length === 1 ? '' : 's'}`);
+        }
+        LTextEditor.focusKeyInput();
+        return true;
+      }
+      case 'edit.paste': {
+        const txt = (await readClipboardMirror()).replace(/\r\n?/g, '\n');
+        if (!txt) return true;
+        const ae = document.activeElement;
+        if (ae && ae.id !== 'lt-key-capture' && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA') && !ae.readOnly && !ae.disabled) {
+          const st = ae.selectionStart ?? ae.value.length;
+          const en = ae.selectionEnd ?? ae.value.length;
+          ae.setRangeText(txt, st, en, 'end');
+          ae.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        }
+        pushClipHistory(S, txt);
+        LTextEditor.insertTextAtCursor(S, txt);
+        return true;
+      }
+      case 'edit.selectAll': {
+        const ae = document.activeElement;
+        if (ae && ae.id !== 'lt-key-capture' && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) {
+          ae.select();
+          return true;
+        }
+        if (!tab || tab.hexMode) return true;
+        const lastIdx = Math.max(0, cache.lines.length - 1);
+        const lastLen = (cache.lines[lastIdx] || '').length;
+        cache.colSel = null;
+        cache.extraCarets = [];
+        cache.sel = { r1: 0, c1: 0, r2: lastIdx, c2: lastLen, len: (tab.content || '').length };
+        tab.cursorLine = lastIdx + 1;
+        tab.cursorCol = lastLen + 1;
+        LTextApp.render();
+        LTextEditor.focusKeyInput();
         return true;
       }
       case 'edit.columnEditor': {
@@ -571,16 +853,33 @@ window.LTextCommands = (() => {
         const sel = tab ? getSelectedText(tab, cache) : '';
         if (sel && !sel.includes('\n')) S.searchOpts.query = sel;
         if (!S.searchOpts.dir) S.searchOpts.dir = S.session.workspaceDir || '';
+        if (LTextApp.resetModalFocus) LTextApp.resetModalFocus();
         LTextApp.render();
+        return true;
+      }
+      case 'search.findNext':
+      case 'search.findPrev': {
+        if (S.incSearchOpen && S.incQuery) S.searchOpts.query = S.incQuery;
+        if (!S.searchOpts.query && tab) {
+          const sel = getSelectedText(tab, cache);
+          if (sel && !sel.includes('\n')) S.searchOpts.query = sel;
+        }
+        if (!S.searchOpts.query) {
+          await handle('search.find');
+          return true;
+        }
+        if (cmd === 'search.findPrev') LTextSearch.findPrev();
+        else LTextSearch.findNext();
         return true;
       }
       case 'search.incremental': {
         S.incSearchOpen = !S.incSearchOpen;
-        LTextApp.render();
-        if (S.incSearchOpen) {
-          const el = document.getElementById('lt-inc-input');
-          if (el) el.focus();
+        if (S.incSearchOpen && tab) {
+          const sel = getSelectedText(tab, cache);
+          if (sel && !sel.includes('\n')) S.incQuery = sel;
         }
+        if (LTextApp.resetModalFocus) LTextApp.resetModalFocus();
+        LTextApp.render();
         return true;
       }
       case 'search.markStyle1':
@@ -602,6 +901,7 @@ window.LTextCommands = (() => {
       case 'search.gotoLine': {
         S.activeDialog = 'gotoLine';
         S.dialogData = { targetLine: tab ? (tab.cursorLine || 1) : 1 };
+        if (LTextApp.resetModalFocus) LTextApp.resetModalFocus();
         LTextApp.render();
         return true;
       }
@@ -631,12 +931,13 @@ window.LTextCommands = (() => {
         S.prefs.showChangeHistory = !S.prefs.showChangeHistory; LTextApp.scheduleSessionSync(); LTextApp.render(); return true;
       case 'view.toggleSplitView':
       case 'view.cloneToOtherView': {
+        const targetTab = (payload.id ? S.session.tabs.find(x => x.id === payload.id) : tab);
         if (S.session.splitMode === 'single') {
           S.session.splitMode = 'vertical';
-          if (cmd === 'view.cloneToOtherView' && tab) {
-            S.session.secondaryTabId = tab.id;
+          if (cmd === 'view.cloneToOtherView' && targetTab) {
+            S.session.secondaryTabId = targetTab.id;
           } else {
-            const other = S.session.tabs.find(t => !tab || t.id !== tab.id) || tab;
+            const other = S.session.tabs.find(t => !targetTab || t.id !== targetTab.id) || targetTab;
             S.session.secondaryTabId = other ? other.id : '';
           }
         } else {
@@ -689,6 +990,13 @@ window.LTextCommands = (() => {
         S.activeDialog = 'styleConfig'; LTextApp.render(); return true;
       case 'settings.preferences':
         S.activeDialog = 'preferences'; LTextApp.render(); return true;
+      case 'settings.shortcutMapper':
+        S.activeDialog = 'shortcutMapper'; S.dialogData = { filter: '' };
+        if (LTextApp.resetModalFocus) LTextApp.resetModalFocus();
+        LTextApp.render();
+        return true;
+      case 'window.tabManager':
+        S.activeDialog = 'tabManager'; LTextApp.render(); return true;
       case 'lang.udlModal':
         S.activeDialog = 'udl'; LTextApp.render(); return true;
       case 'tools.hashGenerator':
@@ -730,11 +1038,38 @@ window.LTextCommands = (() => {
         S.macroRecording = true; S.recordedSteps = []; LTextApp.toast('Macro recording started'); return true;
       case 'macro.stopRecord':
         S.macroRecording = false; LTextApp.toast(`Macro stopped (${S.recordedSteps.length} steps recorded)`); return true;
+      case 'macro.saveRecorded': {
+        if (!S.recordedSteps || !S.recordedSteps.length) {
+          LTextApp.toast('No recorded macro steps yet — start & stop recording first');
+          return true;
+        }
+        if (window.LTextDocks && LTextDocks.openPrompt) {
+          LTextDocks.openPrompt({
+            title: 'Save Current Recorded Macro',
+            label: 'Macro Name :',
+            placeholder: 'My Macro',
+            value: `Macro ${(S.session.macros || []).length + 1}`,
+            submitLabel: 'Save Macro',
+            onSubmit: (name) => {
+              const nm = (name || '').trim() || `Macro ${(S.session.macros || []).length + 1}`;
+              if (!Array.isArray(S.session.macros)) S.session.macros = [];
+              S.session.macros.push({ id: 'macro_' + Date.now(), name: nm, steps: [...S.recordedSteps] });
+              LTextApp.scheduleSessionSync();
+              LTextApp.toast(`Saved macro "${nm}" (${S.recordedSteps.length} steps)`);
+            }
+          });
+        }
+        return true;
+      }
       case 'macro.playback': {
         const steps = S.recordedSteps.length ? S.recordedSteps : ((S.session.macros[0] && S.session.macros[0].steps) || []);
         for (const st of steps) {
           if (st.op === 'cmd') await handle(st.command);
-          else if (st.op === 'linePrefix' && tab && !tab.readOnly) {
+          else if (st.op === 'insertText' && tab && !tab.readOnly) {
+            S._replayingMacro = true;
+            try { LTextEditor.insertTextAtCursor(S, st.text || ''); }
+            finally { S._replayingMacro = false; }
+          } else if (st.op === 'linePrefix' && tab && !tab.readOnly) {
             const r = Math.max(0, (tab.cursorLine || 1) - 1);
             cache.lines[r] = (st.text || '') + (cache.lines[r] || '');
             tab.cursorLine = Math.min(cache.lines.length, r + 2);
@@ -788,5 +1123,5 @@ window.LTextCommands = (() => {
     return false;
   }
 
-  return { handle, getSelectedText, replaceSelectedOrAll, createNewTabWithContent };
+  return { handle, getSelectedText, replaceSelectedOrAll, createNewTabWithContent, setClipboardMirror, readClipboardMirror, pushClipHistory };
 })();

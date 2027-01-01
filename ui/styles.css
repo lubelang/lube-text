@@ -146,12 +146,38 @@ html, body, #app {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 5px 10px;
+  padding: 5px 10px 5px 8px;
   border-radius: 4px;
   color: var(--fg-text);
   font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
+}
+.lt-dd-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.lt-dd-ico {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+.lt-dd-ico svg { width: 13px; height: 13px; }
+.lt-ctx-menu {
+  position: fixed;
+  min-width: 224px;
+  background: var(--bg-chrome);
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+  padding: 4px;
+  z-index: 320;
 }
 .lt-dd-row:hover {
   background: var(--accent);
@@ -382,8 +408,11 @@ html, body, #app {
 .lt-scintilla-layer {
   position: absolute;
   left: 0;
-  right: 0;
+  min-width: 100%;
   top: 0;
+}
+.lt-scintilla-layer.wrap-layer {
+  right: 0;
 }
 .lt-row {
   display: flex;
@@ -400,6 +429,9 @@ html, body, #app {
 .lt-gutter {
   display: flex;
   align-items: center;
+  position: sticky;
+  left: 0;
+  z-index: 2;
   background: var(--bg-gutter);
   border-right: 1px solid var(--border-color);
   color: var(--fg-lineno);

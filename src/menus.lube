@@ -19,12 +19,12 @@ fn build_native_menus(): List {
     {
       title: "File",
       items: [
-        {title: "New", id: "file.new", key: "n"},
-        {title: "Open...", id: "file.open", key: "o"},
+        {title: "New", id: "file.new", icon: "doc.badge.plus", key: "n"},
+        {title: "Open...", id: "file.open", icon: "folder", key: "o"},
         {title: "Open Folder as Workspace...", id: "file.openWorkspace", key: "O", mods: ["cmd", "shift"]},
         {title: "Reload from Disk", id: "file.reloadFromDisk", key: "R", mods: ["cmd", "shift"]},
         {sep: true},
-        {title: "Save", id: "file.save", key: "s"},
+        {title: "Save", id: "file.save", icon: "square.and.arrow.down", key: "s"},
         {title: "Save As...", id: "file.saveAs", key: "S", mods: ["cmd", "shift"]},
         {title: "Save a Copy As...", id: "file.saveCopy"},
         {title: "Save All", id: "file.saveAll", key: "s", mods: ["cmd", "alt"]},
@@ -42,13 +42,13 @@ fn build_native_menus(): List {
     {
       title: "Edit",
       items: [
-        {title: "Undo", role: "undo", key: "z"},
-        {title: "Redo", role: "redo", key: "Z", mods: ["cmd", "shift"]},
+        {title: "Undo", id: "edit.undo", icon: "arrow.uturn.backward", key: "z"},
+        {title: "Redo", id: "edit.redo", icon: "arrow.uturn.forward", key: "Z", mods: ["cmd", "shift"]},
         {sep: true},
-        {title: "Cut", role: "cut", key: "x"},
-        {title: "Copy", role: "copy", key: "c"},
-        {title: "Paste", role: "paste", key: "v"},
-        {title: "Select All", role: "selectAll", key: "a"},
+        {title: "Cut", id: "edit.cut", icon: "scissors", key: "x"},
+        {title: "Copy", id: "edit.copy", icon: "doc.on.doc", key: "c"},
+        {title: "Paste", id: "edit.paste", icon: "doc.on.clipboard", key: "v"},
+        {title: "Select All", id: "edit.selectAll", icon: "selection.pin.in.out", key: "a"},
         {sep: true},
         {title: "Column Mode / Column Editor...", id: "edit.columnEditor", key: "c", mods: ["alt"]},
         {title: "Clipboard History Panel", id: "view.clipboardHistory"},
@@ -85,11 +85,11 @@ fn build_native_menus(): List {
     {
       title: "Search",
       items: [
-        {title: "Find...", id: "search.find", key: "f"},
+        {title: "Find...", id: "search.find", icon: "magnifyingglass", key: "f"},
         {title: "Find in Files...", id: "search.findInFiles", key: "F", mods: ["cmd", "shift"]},
         {title: "Find Next", id: "search.findNext", key: "g"},
         {title: "Find Previous", id: "search.findPrev", key: "G", mods: ["cmd", "shift"]},
-        {title: "Replace...", id: "search.replace", key: "h", mods: ["cmd", "alt"]},
+        {title: "Replace...", id: "search.replace", icon: "arrow.triangle.2.circlepath", key: "f", mods: ["cmd", "alt"]},
         {title: "Incremental Search", id: "search.incremental", key: "i", mods: ["cmd", "alt"]},
         {title: "Search Results Window", id: "view.searchResults"},
         {sep: true},
@@ -210,7 +210,7 @@ fn build_native_menus(): List {
     {
       title: "Run",
       items: [
-        {title: "Run...", id: "run.openModal", key: "r", mods: ["cmd"]},
+        {title: "Run...", id: "run.openModal", key: "f5"},
         {title: "NppExec Console Dock...", id: "plugins.nppExec"}
       ]
     },

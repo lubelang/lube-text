@@ -2015,6 +2015,48 @@ static signed char bridge_app_open_file(id self, SEL _cmd, id app, id filename) 
     return 0;
 }
 
+static void bridge_js_alert(id self, SEL _cmd, id wv, id msg, id frame, id completion) {
+    (void)self; (void)_cmd; (void)wv; (void)frame;
+    void *pool = ar_push();
+    id alert = send_id(send_id(cls("NSAlert"), "alloc"), "init");
+    send_obj(alert, "setMessageText:", msg ? msg : ns_str("Lube Text"));
+    SEND(id(*)(id, SEL, id))(alert, sel("addButtonWithTitle:"), ns_str("OK"));
+    SEND(long(*)(id, SEL))(alert, sel("runModal"));
+    if (completion) ((void (^)(void))completion)();
+    ar_pop(pool);
+}
+
+static void bridge_js_confirm(id self, SEL _cmd, id wv, id msg, id frame, id completion) {
+    (void)self; (void)_cmd; (void)wv; (void)frame;
+    void *pool = ar_push();
+    id alert = send_id(send_id(cls("NSAlert"), "alloc"), "init");
+    send_obj(alert, "setMessageText:", msg ? msg : ns_str("Confirm"));
+    SEND(id(*)(id, SEL, id))(alert, sel("addButtonWithTitle:"), ns_str("OK"));
+    SEND(id(*)(id, SEL, id))(alert, sel("addButtonWithTitle:"), ns_str("Cancel"));
+    long resp = SEND(long(*)(id, SEL))(alert, sel("runModal"));
+    if (completion) ((void (^)(signed char))completion)(resp == 1000L ? 1 : 0);
+    ar_pop(pool);
+}
+
+static void bridge_js_prompt(id self, SEL _cmd, id wv, id prompt, id def_text, id frame, id completion) {
+    (void)self; (void)_cmd; (void)wv; (void)frame;
+    void *pool = ar_push();
+    id alert = send_id(send_id(cls("NSAlert"), "alloc"), "init");
+    send_obj(alert, "setMessageText:", prompt ? prompt : ns_str("Input"));
+    SEND(id(*)(id, SEL, id))(alert, sel("addButtonWithTitle:"), ns_str("OK"));
+    SEND(id(*)(id, SEL, id))(alert, sel("addButtonWithTitle:"), ns_str("Cancel"));
+    CRect tf_r = {{0, 0}, {320, 24}};
+    id tf = SEND(id(*)(id, SEL, CRect))(send_id(cls("NSTextField"), "alloc"), sel("initWithFrame:"), tf_r);
+    if (def_text) send_obj(tf, "setStringValue:", def_text);
+    send_obj(alert, "setAccessoryView:", tf);
+    id win = send_id(alert, "window");
+    if (win) send_obj(win, "setInitialFirstResponder:", tf);
+    long resp = SEND(long(*)(id, SEL))(alert, sel("runModal"));
+    id out = (resp == 1000L) ? send_id(tf, "stringValue") : NULL;
+    if (completion) ((void (^)(id))completion)(out);
+    ar_pop(pool);
+}
+
 static int ensure_cocoa(void) {
     if (g_cocoa_ready) return g_cocoa_ready > 0;
     if (!pthread_main_np()) return 0;
@@ -2059,6 +2101,9 @@ static int ensure_cocoa(void) {
         class_addMethod(bcls, sel("windowDidExitFullScreen:"), (IMP)bridge_window_layout_sync, "v@:@");
         class_addMethod(bcls, sel("application:openFiles:"), (IMP)bridge_app_open_files, "v@:@@");
         class_addMethod(bcls, sel("application:openFile:"), (IMP)bridge_app_open_file, "B@:@@");
+        class_addMethod(bcls, sel("webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:"), (IMP)bridge_js_alert, "v@:@@@@");
+        class_addMethod(bcls, sel("webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:"), (IMP)bridge_js_confirm, "v@:@@@@");
+        class_addMethod(bcls, sel("webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:"), (IMP)bridge_js_prompt, "v@:@@@@@");
         objc_registerClassPair(bcls);
     }
     g_bridge = send_id(send_id((id)bcls, "alloc"), "init");
@@ -2113,8 +2158,19 @@ static void key_equiv_to_utf8(const char *k, char out[8]) {
     if (strcasecmp(k, "f1") == 0) cp = 0xF704;
     else if (strcasecmp(k, "f2") == 0) cp = 0xF705;
     else if (strcasecmp(k, "f3") == 0) cp = 0xF706;
+    else if (strcasecmp(k, "f4") == 0) cp = 0xF707;
     else if (strcasecmp(k, "f5") == 0) cp = 0xF708;
+    else if (strcasecmp(k, "f6") == 0) cp = 0xF709;
+    else if (strcasecmp(k, "f7") == 0) cp = 0xF70A;
     else if (strcasecmp(k, "f8") == 0) cp = 0xF70B;
+    else if (strcasecmp(k, "f9") == 0) cp = 0xF70C;
+    else if (strcasecmp(k, "f10") == 0) cp = 0xF70D;
+    else if (strcasecmp(k, "f11") == 0) cp = 0xF70E;
+    else if (strcasecmp(k, "f12") == 0) cp = 0xF70F;
+    else if (strcasecmp(k, "up") == 0) cp = 0xF700;
+    else if (strcasecmp(k, "down") == 0) cp = 0xF701;
+    else if (strcasecmp(k, "left") == 0) cp = 0xF702;
+    else if (strcasecmp(k, "right") == 0) cp = 0xF703;
     else if (strcasecmp(k, "enter") == 0 || strcasecmp(k, "return") == 0) { strcpy(out, "\r"); return; }
     else if (strcasecmp(k, "backspace") == 0) { strcpy(out, "\x08"); return; }
     else if (strcasecmp(k, "tab") == 0) { strcpy(out, "\t"); return; }
@@ -2135,12 +2191,15 @@ static id build_nsmenu(LubeVM *vm, const char *title, LubeValue items_list) {
         LubeValue it = lube->list_get(items_list, i);
         if (lube->kind(it) != LUBE_OBJECT) continue;
         LubeValue sep_v;
-        if (lube->object_get(vm, it, "separator", &sep_v) && lube->truthy(sep_v)) {
+        if ((lube->object_get(vm, it, "separator", &sep_v) && lube->truthy(sep_v)) ||
+            (lube->object_get(vm, it, "sep", &sep_v) && lube->truthy(sep_v))) {
             send_obj(menu, "addItem:", send_id(cls("NSMenuItem"), "separatorItem"));
             continue;
         }
         LubeValue lbl_v;
-        const char *label = lube->object_get(vm, it, "label", &lbl_v) ? lube->str(lbl_v, NULL) : "";
+        const char *label = "";
+        if (lube->object_get(vm, it, "label", &lbl_v) && lube->str(lbl_v, NULL)) label = lube->str(lbl_v, NULL);
+        else if (lube->object_get(vm, it, "title", &lbl_v) && lube->str(lbl_v, NULL)) label = lube->str(lbl_v, NULL);
         if (!label) label = "";
 
         LubeValue sub_v;
@@ -2152,13 +2211,26 @@ static id build_nsmenu(LubeVM *vm, const char *title, LubeValue items_list) {
             continue;
         }
 
-        const char *selector_str = NULL, *command_str = NULL;
-        LubeValue sel_v, cmd_v, key_v, mods_v;
+        const char *selector_str = NULL, *command_str = NULL, *role_str = NULL;
+        LubeValue sel_v, cmd_v, role_v, key_v, mods_v, icon_v;
         if (lube->object_get(vm, it, "selector", &sel_v)) selector_str = lube->str(sel_v, NULL);
         if (lube->object_get(vm, it, "command", &cmd_v)) command_str = lube->str(cmd_v, NULL);
+        else if (lube->object_get(vm, it, "id", &cmd_v)) command_str = lube->str(cmd_v, NULL);
+        if (lube->object_get(vm, it, "role", &role_v)) role_str = lube->str(role_v, NULL);
+
+        if ((!command_str || !command_str[0]) && role_str && role_str[0]) {
+            if (strcmp(role_str, "undo") == 0) command_str = "edit.undo";
+            else if (strcmp(role_str, "redo") == 0) command_str = "edit.redo";
+            else if (strcmp(role_str, "cut") == 0) command_str = "edit.cut";
+            else if (strcmp(role_str, "copy") == 0) command_str = "edit.copy";
+            else if (strcmp(role_str, "paste") == 0) command_str = "edit.paste";
+            else if (strcmp(role_str, "selectAll") == 0) command_str = "edit.selectAll";
+        }
 
         char keq[8] = {0};
-        if (lube->object_get(vm, it, "key", &key_v) && lube->str(key_v, NULL)) key_equiv_to_utf8(lube->str(key_v, NULL), keq);
+        const char *raw_k = NULL;
+        if (lube->object_get(vm, it, "key", &key_v)) raw_k = lube->str(key_v, NULL);
+        if (raw_k && raw_k[0]) key_equiv_to_utf8(raw_k, keq);
 
         unsigned long mask = 0;
         if (lube->object_get(vm, it, "mods", &mods_v) && lube->kind(mods_v) == LUBE_LIST) {
@@ -2170,6 +2242,11 @@ static id build_nsmenu(LubeVM *vm, const char *title, LubeValue items_list) {
                 else if (strcasecmp(ms, "ctrl") == 0 || strcasecmp(ms, "control") == 0) mask |= (1UL << 18);
                 else if (strcasecmp(ms, "alt") == 0 || strcasecmp(ms, "opt") == 0 || strcasecmp(ms, "option") == 0) mask |= (1UL << 19);
                 else if (strcasecmp(ms, "cmd") == 0 || strcasecmp(ms, "meta") == 0) mask |= (1UL << 20);
+            }
+        } else if (keq[0] && ((unsigned char)keq[0] < 0xF7)) {
+            /* Match Cocoa default Cmd modifier when menus.lube specifies single-letter key without explicit mods */
+            if (!(raw_k && (raw_k[0] == 'f' || raw_k[0] == 'F') && isdigit((unsigned char)raw_k[1]))) {
+                mask = (1UL << 20);
             }
         }
 
@@ -2183,6 +2260,18 @@ static id build_nsmenu(LubeVM *vm, const char *title, LubeValue items_list) {
         if (target) send_obj(mitem, "setTarget:", target);
         if (command_str && command_str[0]) send_obj(mitem, "setRepresentedObject:", ns_str(command_str));
         send_bool(mitem, "setEnabled:", 1);
+
+        if (lube->object_get(vm, it, "icon", &icon_v)) {
+            const char *iname = lube->str(icon_v, NULL);
+            SEL sf_sel = sel("imageWithSystemSymbolName:accessibilityDescription:");
+            if (iname && iname[0] && SEND(signed char (*)(id, SEL, SEL))(cls("NSImage"), sel("respondsToSelector:"), sf_sel)) {
+                id img = SEND(id(*)(id, SEL, id, id))(cls("NSImage"), sf_sel, ns_str(iname), NULL);
+                if (img) {
+                    send_bool(img, "setTemplate:", 1);
+                    send_obj(mitem, "setImage:", img);
+                }
+            }
+        }
         send_obj(menu, "addItem:", mitem);
     }
     return menu;
@@ -2235,6 +2324,7 @@ static LubeValue fn_window_open(LubeVM *vm, int argc, const LubeValue *argv) {
     SEND(void (*)(id, SEL, id, id))(wv, sel("setValue:forKey:"), no_num, ns_str("drawsBackground"));
 
     send_obj(win, "setContentView:", wv);
+    send_obj(wv, "setUIDelegate:", g_bridge);
     send_void(win, "center");
 
     id nsurl = SEND(id(*)(id, SEL, id))(cls("NSURL"), sel("URLWithString:"), ns_str(url));

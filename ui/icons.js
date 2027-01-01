@@ -36,6 +36,7 @@ window.LTextIcons = (() => {
     paste: s('<rect x="3.5" y="3.5" width="9" height="10.5" rx="1.3"/><path d="M6 2h4v2.5H6V2Z"/>'),
     undo: s('<path d="M5.5 5.5 2.5 8.5l3 3"/><path d="M3 8.5h6.5a3.5 3.5 0 1 1 0 7H8"/>'),
     redo: s('<path d="M10.5 5.5l3 3-3 3"/><path d="M13 8.5H6.5a3.5 3.5 0 1 0 0 7H8"/>'),
+    selectAll: s('<rect x="2.5" y="2.5" width="11" height="11" rx="1.5" stroke-dasharray="2 2"/><path d="M5 5.5h6M5 8h6M5 10.5h4"/>'),
     find: s('<circle cx="7" cy="7" r="4.3"/><path d="M10.3 10.3 13.8 13.8"/>'),
     replace: s('<path d="M3 5h8M8.5 2.5 11 5 8.5 7.5"/><path d="M13 11H5M7.5 8.5 5 11l2.5 2.5"/>'),
     findInFiles: s('<path d="M2 4h4l1.4 1.5H13v5"/><circle cx="10.5" cy="11" r="2.6"/><path d="M12.5 13l1.8 1.8"/>'),

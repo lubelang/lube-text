@@ -23,6 +23,7 @@ window.LTextApp = (() => {
     workspaceTree: [],
     plugins: { installed: [], available: [] },
     openMenu: null,
+    ctxMenu: null,
     incSearchOpen: false,
     incQuery: '',
     searchModalTab: '', // '', 'find', 'replace', 'fif', 'mark'
@@ -53,6 +54,26 @@ window.LTextApp = (() => {
 
   // Runtime per-tab line cache for instant O(1) virtualized access
   const TabCache = new Map();
+  // Persist dock scroll offsets across full DOM renders and dock toggles; cleared per workspace change
+  const dockScrolls = {};
+  let lastDockWorkspaceDir = '';
+
+  function captureScrollPositions(selector, dataKey, target) {
+    document.querySelectorAll(selector).forEach(el => {
+      const key = el.dataset[dataKey];
+      if (key) target[key] = { top: el.scrollTop, left: el.scrollLeft };
+    });
+  }
+
+  function restoreScrollPositions(selector, dataKey, source) {
+    document.querySelectorAll(selector).forEach(el => {
+      const sv = source[el.dataset[dataKey]];
+      if (sv) {
+        el.scrollTop = sv.top;
+        el.scrollLeft = sv.left;
+      }
+    });
+  }
 
   function getTabCache(tab) {
     if (!tab) return { lines: [''], foldMap: new Map(), modLines: new Set(), savedLines: new Set(), undoStack: [], redoStack: [], sel: null, colSel: null, extraCarets: [] };
@@ -122,7 +143,7 @@ window.LTextApp = (() => {
         const r = el.getBoundingClientRect();
         if (r.width > 0) rects.push(`${Math.round(r.left)},${Math.round(r.right)}`);
       });
-      const blocked = (S.openMenu || S.activeDialog || S.searchModalTab) ? 1 : 0;
+      const blocked = (S.openMenu || S.ctxMenu || S.activeDialog || S.searchModalTab) ? 1 : 0;
       window.webkit.messageHandlers.ltext.postMessage(`__ltext_tb:1|${blocked}|32|${rects.join(';')}`);
     } catch (_) {}
   }
@@ -136,9 +157,13 @@ window.LTextApp = (() => {
       { sep: true },
       { label: 'Save', key: 'Cmd+S', cmd: 'file.save' },
       { label: 'Save As...', key: 'Cmd+Shift+S', cmd: 'file.saveAs' },
+      { label: 'Save a Copy As...', key: '', cmd: 'file.saveCopy' },
       { label: 'Save All', key: 'Cmd+Alt+S', cmd: 'file.saveAll' },
       { sep: true },
+      { label: 'Rename...', key: '', cmd: 'file.rename' },
       { label: 'Close Tab', key: 'Cmd+W', cmd: 'file.closeTab' },
+      { label: 'Close All', key: '', cmd: 'file.closeAll' },
+      { label: 'Close All Others', key: '', cmd: 'file.closeOthers' },
       { label: 'Close All Unchanged', key: '', cmd: 'file.closeUnchanged' },
       { label: 'Restore Recent Closed Tab', key: 'Cmd+Alt+T', cmd: 'file.restoreClosed' },
       { sep: true },
@@ -147,6 +172,11 @@ window.LTextApp = (() => {
     { label: 'Edit', items: [
       { label: 'Undo', key: 'Cmd+Z', cmd: 'edit.undo' },
       { label: 'Redo', key: 'Cmd+Shift+Z', cmd: 'edit.redo' },
+      { sep: true },
+      { label: 'Cut', key: 'Cmd+X', cmd: 'edit.cut' },
+      { label: 'Copy', key: 'Cmd+C', cmd: 'edit.copy' },
+      { label: 'Paste', key: 'Cmd+V', cmd: 'edit.paste' },
+      { label: 'Select All', key: 'Cmd+A', cmd: 'edit.selectAll' },
       { sep: true },
       { label: 'Column Mode / Column Editor...', key: 'Alt+C', cmd: 'edit.columnEditor' },
       { label: 'Duplicate Current Line', key: 'Cmd+D', cmd: 'edit.duplicateLine' },
@@ -175,6 +205,8 @@ window.LTextApp = (() => {
     ]},
     { label: 'Search', items: [
       { label: 'Find...', key: 'Cmd+F', cmd: 'search.find' },
+      { label: 'Find Next', key: 'Cmd+G', cmd: 'search.findNext' },
+      { label: 'Find Previous', key: 'Cmd+Shift+G', cmd: 'search.findPrev' },
       { label: 'Replace...', key: 'Cmd+Alt+F', cmd: 'search.replace' },
       { label: 'Find in Files... (C99 Multi-Thread)', key: 'Cmd+Shift+F', cmd: 'search.findInFiles' },
       { label: 'Mark... (5 Highlight Styles)', key: 'Cmd+Shift+M', cmd: 'search.mark' },
@@ -185,6 +217,7 @@ window.LTextApp = (() => {
       { sep: true },
       { label: 'Toggle Bookmark', key: 'Ctrl+F2', cmd: 'bookmark.toggle' },
       { label: 'Next Bookmark', key: 'F2', cmd: 'bookmark.next' },
+      { label: 'Previous Bookmark', key: 'Shift+F2', cmd: 'bookmark.prev' },
       { label: 'Clear All Bookmarks', key: '', cmd: 'bookmark.clearAll' },
       { label: 'Remove Bookmarked Lines', key: '', cmd: 'bookmark.removeLines' },
       { label: 'Remove Unmarked Lines', key: '', cmd: 'bookmark.removeUnmarked' },
@@ -206,6 +239,7 @@ window.LTextApp = (() => {
       { label: 'Document Map (Minimap)', key: '', cmd: 'view.documentMap' },
       { label: 'Function List', key: '', cmd: 'view.functionList' },
       { label: 'Document List', key: '', cmd: 'view.documentList' },
+      { label: 'Windows / Tab Manager...', key: '', cmd: 'window.tabManager' },
       { label: 'Summary...', key: '', cmd: 'view.summary' },
       { label: 'Monitoring (tail -f)', key: '', cmd: 'view.toggleMonitoring' }
     ]},
@@ -229,7 +263,8 @@ window.LTextApp = (() => {
     ]},
     { label: 'Settings', items: [
       { label: 'Preferences...', key: 'Cmd+,', cmd: 'settings.preferences' },
-      { label: 'Style Configurator (12 Notepad++ Themes)...', key: '', cmd: 'settings.styleConfigurator' }
+      { label: 'Style Configurator (12 Notepad++ Themes)...', key: '', cmd: 'settings.styleConfigurator' },
+      { label: 'Shortcut Mapper...', key: '', cmd: 'settings.shortcutMapper' }
     ]},
     { label: 'Tools', items: [
       { label: 'MD5 / SHA-1 / SHA-256 / SHA-512 Generator...', key: '', cmd: 'tools.hashGenerator' },
@@ -239,6 +274,7 @@ window.LTextApp = (() => {
       { label: 'Start Recording', key: '', cmd: 'macro.startRecord' },
       { label: 'Stop Recording', key: '', cmd: 'macro.stopRecord' },
       { label: 'Playback Macro', key: 'Cmd+Shift+P', cmd: 'macro.playback' },
+      { label: 'Save Recorded Macro...', key: '', cmd: 'macro.saveRecorded' },
       { label: 'Run a Macro Multiple Times...', key: '', cmd: 'macro.runMultiple' }
     ]},
     { label: 'Run', items: [
@@ -279,7 +315,13 @@ window.LTextApp = (() => {
   ];
 
   async function execCommand(cmd, payload = {}) {
+    const hadMenu = !!(S.openMenu || S.ctxMenu);
     S.openMenu = null;
+    S.ctxMenu = null;
+    if (hadMenu) {
+      document.querySelectorAll('.lt-dropdown, .lt-ctx-menu').forEach(el => el.remove());
+      document.querySelectorAll('.lt-menu-item.open').forEach(el => el.classList.remove('open'));
+    }
     if (S.macroRecording && !cmd.startsWith('macro.')) {
       S.recordedSteps.push({ op: 'cmd', command: cmd });
     }
@@ -287,6 +329,53 @@ window.LTextApp = (() => {
       return;
     }
     render();
+  }
+
+  function menuIconHtml(cmd) {
+    const I = window.LTextIcons;
+    if (!I) return '';
+    const map = {
+      'file.new': I.newFile,
+      'file.open': I.openFile,
+      'file.save': I.save,
+      'file.saveAll': I.saveAll,
+      'file.closeTab': I.closeTab,
+      'file.exportPdf': I.printPdf,
+      'edit.undo': I.undo,
+      'edit.redo': I.redo,
+      'edit.cut': I.cut,
+      'edit.copy': I.copy,
+      'edit.paste': I.paste,
+      'edit.selectAll': I.selectAll,
+      'search.find': I.find,
+      'search.replace': I.replace,
+      'search.findInFiles': I.findInFiles,
+      'view.toggleWordWrap': I.wordWrap,
+      'view.toggleSplitView': I.splitView,
+      'plugins.toggleHexView': I.hex,
+      'plugins.comparePlus': I.diff,
+      'plugins.nppExec': I.terminal,
+      'plugins.admin': I.plugin,
+      'settings.styleConfigurator': I.palette,
+      'tools.speedBenchmark': I.bolt
+    };
+    return map[cmd] || '';
+  }
+
+  const IS_MAC = /Mac|iPhone|iPad/i.test((navigator && navigator.platform) || '');
+  function fmtKey(k) {
+    if (!k) return '';
+    return IS_MAC ? k.replace(/Cmd\+/g, '⌘').replace(/Alt\+/g, '⌥').replace(/Ctrl\+/g, '⌃').replace(/Shift\+/g, '⇧') : k.replace(/Cmd\+/g, 'Ctrl+');
+  }
+
+  function renderMenuRowsHtml(items) {
+    return (items || []).map(it => {
+      if (it.sep) return '<div class="lt-dd-sep"></div>';
+      const pAttrs = it.payload
+        ? Object.entries(it.payload).map(([k, v]) => ` data-${k}="${LTextSyntax.escHtml(String(v))}"`).join('')
+        : '';
+      return `<div class="lt-dd-row" data-cmd="${it.cmd}"${pAttrs}><span class="lt-dd-left"><span class="lt-dd-ico">${menuIconHtml(it.cmd)}</span><span>${it.label}</span></span><span class="lt-dd-key">${fmtKey(it.key || '')}</span></div>`;
+    }).join('');
   }
 
   function renderTitleAndMenuBar() {
@@ -304,10 +393,7 @@ window.LTextApp = (() => {
               ${m.label}
               ${S.openMenu === m.label ? `
                 <div class="lt-dropdown">
-                  ${m.items.map(it => it.sep
-                    ? '<div class="lt-dd-sep"></div>'
-                    : `<div class="lt-dd-row" data-cmd="${it.cmd}"><span>${it.label}</span><span class="lt-dd-key">${it.key || ''}</span></div>`
-                  ).join('')}
+                  ${renderMenuRowsHtml(m.items)}
                 </div>
               ` : ''}
             </div>
@@ -330,15 +416,18 @@ window.LTextApp = (() => {
 
     return `
       <div class="lt-toolbar">
-        ${b(I.newFile, 'New (Cmd+N)', 'file.new')}
-        ${b(I.openFile, 'Open... (Cmd+O)', 'file.open')}
-        ${b(I.save, 'Save (Cmd+S)', 'file.save')}
-        ${b(I.saveAll, 'Save All (Cmd+Alt+S)', 'file.saveAll')}
-        ${b(I.closeTab, 'Close Current Tab (Cmd+W)', 'file.closeTab')}
-        ${b(I.printPdf, 'Export Vector PDF (Cmd+P)', 'file.exportPdf')}
+        ${b(I.newFile, `New (${fmtKey('Cmd+N')})`, 'file.new')}
+        ${b(I.openFile, `Open... (${fmtKey('Cmd+O')})`, 'file.open')}
+        ${b(I.save, `Save (${fmtKey('Cmd+S')})`, 'file.save')}
+        ${b(I.saveAll, `Save All (${fmtKey('Cmd+Alt+S')})`, 'file.saveAll')}
+        ${b(I.closeTab, `Close Current Tab (${fmtKey('Cmd+W')})`, 'file.closeTab')}
+        ${b(I.printPdf, `Export Vector PDF (${fmtKey('Cmd+P')})`, 'file.exportPdf')}
         <div class="lt-tb-sep"></div>
-        ${b(I.undo, 'Undo (Cmd+Z)', 'edit.undo')}
-        ${b(I.redo, 'Redo (Cmd+Shift+Z)', 'edit.redo')}
+        ${b(I.undo, `Undo (${fmtKey('Cmd+Z')})`, 'edit.undo')}
+        ${b(I.redo, `Redo (${fmtKey('Cmd+Shift+Z')})`, 'edit.redo')}
+        ${b(I.cut, `Cut (${fmtKey('Cmd+X')})`, 'edit.cut')}
+        ${b(I.copy, `Copy (${fmtKey('Cmd+C')})`, 'edit.copy')}
+        ${b(I.paste, `Paste (${fmtKey('Cmd+V')})`, 'edit.paste')}
         <div class="lt-tb-sep"></div>
         ${b(I.find, 'Find... (Cmd+F)', 'search.find', S.searchModalTab === 'find')}
         ${b(I.replace, 'Replace... (Cmd+Alt+F)', 'search.replace', S.searchModalTab === 'replace')}
@@ -502,6 +591,40 @@ window.LTextApp = (() => {
     `;
   }
 
+  let lastAutoFocusedModalKey = '';
+
+  function resetModalFocus() {
+    lastAutoFocusedModalKey = '';
+  }
+
+  function focusOpenModalControl() {
+    const key = S.searchModalTab
+      ? ('search:' + S.searchModalTab)
+      : (S.activeDialog ? ('dlg:' + S.activeDialog) : (S.incSearchOpen ? 'inc' : ''));
+    if (!key) { lastAutoFocusedModalKey = ''; return; }
+    if (key === lastAutoFocusedModalKey) return;
+    lastAutoFocusedModalKey = key;
+
+    const selMap = {
+      'dlg:gotoLine': '#lt-goto-inp',
+      'dlg:prompt': '#lt-prompt-inp',
+      'dlg:shortcutMapper': '#lt-sm-filter',
+      'dlg:udl': '#lt-udl-name',
+      'dlg:hash': '#lt-hash-inp',
+      'dlg:macroMulti': '#lt-mm-cnt',
+      'dlg:columnEditor': '#lt-ce-txt, #lt-ce-init',
+      'inc': '#lt-inc-input'
+    };
+    const sel = S.searchModalTab ? '#lt-srch-q' : selMap[key];
+    if (!sel) return;
+    const inp = document.querySelector(sel);
+    if (inp) {
+      inp.focus();
+      if (inp.select && inp.type !== 'number') inp.select();
+      else if (inp.select && key === 'dlg:gotoLine') inp.select();
+    }
+  }
+
   function render() {
     const root = document.getElementById('app');
     if (!root) return;
@@ -512,11 +635,14 @@ window.LTextApp = (() => {
     document.documentElement.style.setProperty('--ed-size', fsz + 'px');
     document.documentElement.style.setProperty('--ed-lh', lh + 'px');
 
-    // Preserve scroll positions of virtualized editor panes across full renders
-    const savedScrolls = {};
-    document.querySelectorAll('.lt-scintilla-scroll').forEach(el => {
-      savedScrolls[el.dataset.pane] = { top: el.scrollTop, left: el.scrollLeft };
-    });
+    // Preserve scrollable dock offsets across full DOM renders; editor panes restore per-tab scroll positions
+    captureScrollPositions('[data-dock-scroll]', 'dockScroll', dockScrolls);
+
+    const curWorkspaceDir = (S.session && S.session.workspaceDir) || '';
+    if (curWorkspaceDir !== lastDockWorkspaceDir) {
+      delete dockScrolls['left:workspace'];
+      lastDockWorkspaceDir = curWorkspaceDir;
+    }
 
     root.innerHTML = `
       <div class="lt-workbench">
@@ -527,21 +653,59 @@ window.LTextApp = (() => {
         ${renderStatusBar()}
         ${window.LTextSearch ? LTextSearch.renderModal(S) : ''}
         ${window.LTextDocks ? LTextDocks.renderDialog(S) : ''}
+        ${S.ctxMenu ? `<div class="lt-ctx-menu" style="left:${Math.min(Math.max(8, S.ctxMenu.x), Math.max(8, window.innerWidth - 240))}px;top:${Math.min(Math.max(8, S.ctxMenu.y), Math.max(8, window.innerHeight - 310))}px">${renderMenuRowsHtml(S.ctxMenu.items)}</div>` : ''}
         ${S.toastMsg ? `<div class="lt-toast">${LTextSyntax.escHtml(S.toastMsg)}</div>` : ''}
       </div>
     `;
 
-    document.querySelectorAll('.lt-scintilla-scroll').forEach(el => {
-      const sv = savedScrolls[el.dataset.pane];
-      if (sv) {
-        el.scrollTop = sv.top;
-        el.scrollLeft = sv.left;
+    document.querySelectorAll('.lt-scintilla-scroll[data-pane]').forEach(el => {
+      const t = activeTab(Number(el.dataset.pane || 1));
+      if (t) {
+        el.scrollTop = t.scrollTop || 0;
+        el.scrollLeft = t.scrollLeft || 0;
       }
     });
+    restoreScrollPositions('[data-dock-scroll]', 'dockScroll', dockScrolls);
 
     if (window.LTextEditor && LTextEditor.bindEvents) LTextEditor.bindEvents(S);
     if (window.LTextDocks && LTextDocks.updateMinimap) LTextDocks.updateMinimap(S);
     syncNativeTitlebarHitRects();
+    focusOpenModalControl();
+
+    const ae = document.activeElement;
+    const keepFocusElsewhere = !!(S.activeDialog || S.searchModalTab || S.incSearchOpen || (ae && ae.id !== 'lt-key-capture' && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')));
+    if (!keepFocusElsewhere && window.LTextEditor && LTextEditor.focusKeyInput) {
+      LTextEditor.focusKeyInput();
+    }
+  }
+
+  function refreshEditorChrome() {
+    const t = activeTab();
+    if (!t) { render(); return; }
+    const cache = getTabCache(t);
+    document.querySelectorAll('.lt-tab[data-tab-id]').forEach(el => {
+      if (el.dataset.tabId === t.id) {
+        const dEl = el.querySelector('.lt-disk');
+        if (dEl) {
+          const wantHtml = t.readOnly ? LTextIcons.diskReadOnly : (t.dirty ? LTextIcons.diskDirty : LTextIcons.diskClean);
+          dEl.outerHTML = wantHtml;
+        }
+      }
+    });
+    const sb = document.querySelector('.lt-statusbar');
+    if (sb) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = renderStatusBar();
+      if (tmp.firstElementChild) sb.replaceWith(tmp.firstElementChild);
+    }
+    const scrollEl = document.querySelector(`.lt-scintilla-scroll[data-pane="${S.session.activePane || 1}"]`);
+    if (scrollEl && window.LTextEditor && LTextEditor.refreshVisible) LTextEditor.refreshVisible(S);
+  }
+
+  function showContextMenu(x, y, items) {
+    S.openMenu = null;
+    S.ctxMenu = { x, y, items };
+    render();
   }
 
   function applyInitPayload(msg) {
@@ -556,6 +720,125 @@ window.LTextApp = (() => {
   }
 
   function bindGlobalEvents() {
+    let dismissedMenuOnDown = '';
+    let lastPointerDownTs = 0;
+    const handleOutsidePointer = (e) => {
+      const now = Date.now();
+      if (e.type === 'pointerdown') lastPointerDownTs = now;
+      else if (now - lastPointerDownTs <= 80) return;
+
+      const t = e.target instanceof Element ? e.target : null;
+      if (t && t.closest('.lt-tb-btn, .lt-dd-row, .lt-ctx-menu .lt-dd-row')) {
+        e.preventDefault();
+      }
+      dismissedMenuOnDown = '';
+      let changed = false;
+      if (S.openMenu && (!t || !t.closest('.lt-dropdown, [data-menu]'))) {
+        S.openMenu = null;
+        changed = true;
+      } else if (S.openMenu && t) {
+        const mEl = t.closest('[data-menu]');
+        if (mEl && mEl.dataset.menu === S.openMenu && !t.closest('.lt-dropdown')) {
+          dismissedMenuOnDown = S.openMenu;
+          S.openMenu = null;
+          changed = true;
+        }
+      }
+      if (S.ctxMenu && (!t || !t.closest('.lt-ctx-menu'))) {
+        S.ctxMenu = null;
+        changed = true;
+      }
+      if (changed) render();
+    };
+    window.addEventListener('pointerdown', handleOutsidePointer, true);
+    window.addEventListener('mousedown', handleOutsidePointer, true);
+    window.addEventListener('blur', () => {
+      if (S.openMenu || S.ctxMenu) {
+        S.openMenu = null; S.ctxMenu = null; render();
+      }
+    });
+
+    document.addEventListener('mouseover', (e) => {
+      if (!S.openMenu) return;
+      const mEl = e.target instanceof Element ? e.target.closest('.lt-menu-item[data-menu]') : null;
+      if (mEl && mEl.dataset.menu && mEl.dataset.menu !== S.openMenu) {
+        S.openMenu = mEl.dataset.menu;
+        render();
+      }
+    });
+
+    document.addEventListener('contextmenu', (e) => {
+      const tabEl = e.target instanceof Element ? e.target.closest('.lt-tab[data-tab-id]') : null;
+      if (!tabEl) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const tid = tabEl.dataset.tabId;
+      const tObj = (S.session.tabs || []).find(t => t.id === tid);
+      if (!tObj) return;
+      showContextMenu(e.clientX, e.clientY, [
+        { label: tObj.pinned ? 'Unpin Tab' : 'Pin Tab', cmd: 'tab.togglePin', payload: { id: tid } },
+        { label: 'Rename...', cmd: 'file.rename', payload: { id: tid } },
+        { label: 'Save', cmd: 'file.save', payload: { id: tid } },
+        { label: 'Clone to Other View (Split)', cmd: 'view.cloneToOtherView', payload: { id: tid } },
+        { sep: true },
+        { label: 'Tab Color: Default', cmd: 'tab.setColor', payload: { id: tid, color: 'none' } },
+        { label: 'Tab Color: Blue', cmd: 'tab.setColor', payload: { id: tid, color: 'blue' } },
+        { label: 'Tab Color: Green', cmd: 'tab.setColor', payload: { id: tid, color: 'green' } },
+        { label: 'Tab Color: Gold', cmd: 'tab.setColor', payload: { id: tid, color: 'gold' } },
+        { label: 'Tab Color: Purple', cmd: 'tab.setColor', payload: { id: tid, color: 'purple' } },
+        { label: 'Tab Color: Red', cmd: 'tab.setColor', payload: { id: tid, color: 'red' } },
+        { sep: true },
+        { label: 'Close Tab', cmd: 'file.closeTabById', payload: { id: tid } },
+        { label: 'Close All Others', cmd: 'file.closeOthers', payload: { id: tid } },
+        { label: 'Close All', cmd: 'file.closeAll' }
+      ]);
+    });
+
+    document.addEventListener('input', (e) => {
+      if (!(e.target instanceof Element) || e.target.id !== 'lt-inc-input') return;
+      S.incQuery = e.target.value;
+      S.searchOpts.query = S.incQuery;
+      const tab = activeTab();
+      if (!tab) return;
+      const cache = getTabCache(tab);
+      if (!S.incQuery) {
+        cache.sel = null;
+        refreshEditorChrome();
+        return;
+      }
+      const qLower = S.incQuery.toLowerCase();
+      const idx = (tab.content || '').toLowerCase().indexOf(qLower);
+      if (idx >= 0) {
+        let acc = 0;
+        for (let r = 0; r < cache.lines.length; r++) {
+          const llen = cache.lines[r].length;
+          if (acc + llen >= idx) {
+            const c1 = idx - acc;
+            const c2 = Math.min(llen, c1 + S.incQuery.length);
+            cache.sel = { r1: r, c1, r2: r, c2, len: S.incQuery.length };
+            cache.colSel = null;
+            tab.cursorLine = r + 1;
+            tab.cursorCol = c2 + 1;
+            break;
+          }
+          acc += llen + 1;
+        }
+        if (window.LTextEditor && LTextEditor.scrollCaretIntoView) LTextEditor.scrollCaretIntoView(S);
+      } else {
+        cache.sel = null;
+      }
+      refreshEditorChrome();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (!(e.target instanceof Element) || e.target.id !== 'lt-inc-input') return;
+      if (e.key === 'Enter') {
+        e.preventDefault(); e.stopPropagation();
+        S.searchOpts.query = e.target.value;
+        execCommand(e.shiftKey ? 'search.findPrev' : 'search.findNext');
+      }
+    }, true);
+
     document.addEventListener('click', (e) => {
       const closeBtn = e.target.closest('[data-close-tab]');
       if (closeBtn) {
@@ -586,12 +869,18 @@ window.LTextApp = (() => {
       if (menuEl) {
         e.stopPropagation();
         const lbl = menuEl.dataset.menu;
+        if (dismissedMenuOnDown === lbl) {
+          dismissedMenuOnDown = '';
+          return;
+        }
+        S.ctxMenu = null;
         S.openMenu = (S.openMenu === lbl) ? null : lbl;
         render();
         return;
       }
-      if (S.openMenu) {
+      if (S.openMenu || S.ctxMenu) {
         S.openMenu = null;
+        S.ctxMenu = null;
         render();
       }
     });
@@ -609,31 +898,98 @@ window.LTextApp = (() => {
       if (window.LTextEditor && LTextEditor.refreshVisible) LTextEditor.refreshVisible(S);
     });
 
-    document.addEventListener('keydown', (e) => {
-      const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === 'f' && e.shiftKey) { e.preventDefault(); execCommand('search.findInFiles'); }
-      else if (mod && e.key.toLowerCase() === 'f' && e.altKey) { e.preventDefault(); execCommand('search.replace'); }
-      else if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); execCommand('search.find'); }
-      else if (mod && e.key.toLowerCase() === 'm' && e.shiftKey) { e.preventDefault(); execCommand('search.mark'); }
-      else if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); execCommand('file.new'); }
-      else if (mod && e.key.toLowerCase() === 's' && e.shiftKey) { e.preventDefault(); execCommand('file.saveAs'); }
-      else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); execCommand('file.save'); }
-      else if (mod && e.key.toLowerCase() === 'w') { e.preventDefault(); execCommand('file.closeTab'); }
-      else if (mod && e.key.toLowerCase() === 'l') { e.preventDefault(); execCommand('search.gotoLine'); }
-      else if (mod && e.key.toLowerCase() === 'b') { e.preventDefault(); execCommand('search.gotoBrace'); }
-      else if (e.altKey && !mod && e.key.toLowerCase() === 'c') { e.preventDefault(); execCommand('edit.columnEditor'); }
-      else if (e.altKey && !mod && e.key.toLowerCase() === 'z') { e.preventDefault(); execCommand('view.toggleWordWrap'); }
-      else if (e.key === 'F2' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); execCommand('bookmark.toggle'); }
-      else if (e.key === 'F2' && e.shiftKey) { e.preventDefault(); execCommand('bookmark.prev'); }
-      else if (e.key === 'F2') { e.preventDefault(); execCommand('bookmark.next'); }
-      else if (e.key === 'F6') { e.preventDefault(); execCommand('plugins.nppExec'); }
-      else if (e.key === 'Escape') {
-        if (S.openMenu || S.searchModalTab || S.activeDialog || S.incSearchOpen) {
-          S.openMenu = null; S.searchModalTab = ''; S.activeDialog = null; S.incSearchOpen = false;
+    window.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      const t = e.target instanceof Element ? e.target : null;
+      const inFormField = !!(t && t.id !== 'lt-key-capture' && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable));
+      const mod = IS_MAC ? (e.metaKey && !e.ctrlKey) : (e.metaKey || e.ctrlKey);
+      const lk = (e.key || '').toLowerCase();
+
+      if (e.key === 'Escape') {
+        if (S.openMenu || S.ctxMenu || S.searchModalTab || S.activeDialog || S.incSearchOpen) {
+          e.preventDefault(); e.stopPropagation();
+          S.openMenu = null; S.ctxMenu = null; S.searchModalTab = ''; S.activeDialog = null; S.incSearchOpen = false;
           render();
+          return;
         }
+        const tab = activeTab();
+        const cache = tab ? getTabCache(tab) : null;
+        if (cache && (cache.sel || cache.colSel || (cache.extraCarets && cache.extraCarets.length))) {
+          e.preventDefault();
+          cache.sel = null; cache.colSel = null; cache.extraCarets = [];
+          refreshEditorChrome();
+        }
+        return;
       }
-    });
+
+      if (mod && !e.shiftKey && !e.altKey && lk === 'n') { e.preventDefault(); e.stopPropagation(); execCommand('file.new'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === 'o') { e.preventDefault(); e.stopPropagation(); execCommand('file.open'); return; }
+      if (mod && e.shiftKey && !e.altKey && lk === 'o') { e.preventDefault(); e.stopPropagation(); execCommand('file.openWorkspace'); return; }
+      if (mod && e.shiftKey && !e.altKey && lk === 'r') { e.preventDefault(); e.stopPropagation(); execCommand('file.reloadFromDisk'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === 's') { e.preventDefault(); e.stopPropagation(); execCommand('file.save'); return; }
+      if (mod && e.shiftKey && !e.altKey && lk === 's') { e.preventDefault(); e.stopPropagation(); execCommand('file.saveAs'); return; }
+      if (mod && e.altKey && !e.shiftKey && lk === 's') { e.preventDefault(); e.stopPropagation(); execCommand('file.saveAll'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === 'w') { e.preventDefault(); e.stopPropagation(); execCommand('file.closeTab'); return; }
+      if (mod && e.altKey && !e.shiftKey && lk === 't') { e.preventDefault(); e.stopPropagation(); execCommand('file.restoreClosed'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === 'p') { e.preventDefault(); e.stopPropagation(); execCommand('file.exportPdf'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === ',') { e.preventDefault(); e.stopPropagation(); execCommand('settings.preferences'); return; }
+
+      if (mod && e.shiftKey && !e.altKey && lk === 'f') { e.preventDefault(); e.stopPropagation(); execCommand('search.findInFiles'); return; }
+      if (mod && e.altKey && (lk === 'f' || lk === 'h')) { e.preventDefault(); e.stopPropagation(); execCommand('search.replace'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === 'f') { e.preventDefault(); e.stopPropagation(); execCommand('search.find'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === 'g') { e.preventDefault(); e.stopPropagation(); execCommand('search.findNext'); return; }
+      if (mod && e.shiftKey && !e.altKey && lk === 'g') { e.preventDefault(); e.stopPropagation(); execCommand('search.findPrev'); return; }
+      if (e.key === 'F3' && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); execCommand(e.shiftKey ? 'search.findPrev' : 'search.findNext'); return; }
+      if (!IS_MAC && mod && !e.shiftKey && !e.altKey && lk === 'h') { e.preventDefault(); e.stopPropagation(); execCommand('search.replace'); return; }
+      if (mod && e.shiftKey && !e.altKey && lk === 'm') { e.preventDefault(); e.stopPropagation(); execCommand('search.mark'); return; }
+      if (mod && e.altKey && !e.shiftKey && lk === 'i') { e.preventDefault(); e.stopPropagation(); execCommand('search.incremental'); return; }
+      if (mod && e.altKey && !e.shiftKey && lk === 'b') { e.preventDefault(); e.stopPropagation(); execCommand('bookmark.toggle'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === 'l') { e.preventDefault(); e.stopPropagation(); execCommand('search.gotoLine'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === 'b') { e.preventDefault(); e.stopPropagation(); execCommand('search.gotoBrace'); return; }
+
+      if (mod && e.shiftKey && !e.altKey && lk === 'p') { e.preventDefault(); e.stopPropagation(); execCommand('macro.playback'); return; }
+      if (mod && e.shiftKey && !e.altKey && lk === 'h') { e.preventDefault(); e.stopPropagation(); execCommand('plugins.toggleHexView'); return; }
+      if (mod && e.shiftKey && !e.altKey && lk === 'd') { e.preventDefault(); e.stopPropagation(); execCommand('plugins.comparePlus'); return; }
+      if (mod && !e.shiftKey && !e.altKey && (e.key === '=' || e.key === '+')) { e.preventDefault(); e.stopPropagation(); execCommand('view.zoomIn'); return; }
+      if (mod && !e.shiftKey && !e.altKey && e.key === '-') { e.preventDefault(); e.stopPropagation(); execCommand('view.zoomOut'); return; }
+      if (mod && !e.shiftKey && !e.altKey && e.key === '0') { e.preventDefault(); e.stopPropagation(); execCommand('view.zoomReset'); return; }
+      if (mod && !e.shiftKey && !e.altKey && ['1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(e.key)) {
+        const idx = Number(e.key) - 1;
+        if (idx < (S.session.tabs || []).length) {
+          e.preventDefault(); e.stopPropagation();
+          S.session.activeTabId = S.session.tabs[idx].id;
+          S.compareDiff = null; scheduleSessionSync(); render();
+        }
+        return;
+      }
+
+      if (e.key === 'F5' && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); execCommand('run.openModal'); return; }
+      if (e.key === 'F6' && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); execCommand('plugins.nppExec'); return; }
+      if (e.key === 'F2' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); execCommand('bookmark.toggle'); return; }
+      if (e.key === 'F2' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); execCommand('bookmark.prev'); return; }
+      if (e.key === 'F2') { e.preventDefault(); e.stopPropagation(); execCommand('bookmark.next'); return; }
+
+      if (inFormField) return;
+
+      // Active editor & non-form editing shortcuts
+      if (mod && !e.shiftKey && !e.altKey && lk === 'z') { e.preventDefault(); e.stopPropagation(); execCommand('edit.undo'); return; }
+      if ((mod && e.shiftKey && !e.altKey && lk === 'z') || (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && lk === 'y')) {
+        e.preventDefault(); e.stopPropagation(); execCommand('edit.redo'); return;
+      }
+      if (mod && !e.shiftKey && !e.altKey && lk === 'c') { e.preventDefault(); e.stopPropagation(); execCommand('edit.copy'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === 'x') { e.preventDefault(); e.stopPropagation(); execCommand('edit.cut'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === 'v') { e.preventDefault(); e.stopPropagation(); execCommand('edit.paste'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === 'a') { e.preventDefault(); e.stopPropagation(); execCommand('edit.selectAll'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === 'd') { e.preventDefault(); e.stopPropagation(); execCommand('edit.duplicateLine'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === 'j') { e.preventDefault(); e.stopPropagation(); execCommand('edit.joinLines'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === '/') { e.preventDefault(); e.stopPropagation(); execCommand('edit.toggleComment'); return; }
+      if (mod && !e.shiftKey && !e.altKey && lk === 'u') { e.preventDefault(); e.stopPropagation(); execCommand('edit.lowerCase'); return; }
+      if (mod && e.shiftKey && !e.altKey && lk === 'u') { e.preventDefault(); e.stopPropagation(); execCommand('edit.upperCase'); return; }
+      if (e.altKey && !mod && !e.shiftKey && lk === 'c') { e.preventDefault(); e.stopPropagation(); execCommand('edit.columnEditor'); return; }
+      if (e.altKey && !mod && !e.shiftKey && lk === 'z') { e.preventDefault(); e.stopPropagation(); execCommand('view.toggleWordWrap'); return; }
+      if (e.altKey && !mod && !e.shiftKey && e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); execCommand('edit.moveLineUp'); return; }
+      if (e.altKey && !mod && !e.shiftKey && e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); execCommand('edit.moveLineDown'); return; }
+    }, true);
   }
 
   function connectWs() {
@@ -684,5 +1040,5 @@ window.LTextApp = (() => {
   bindGlobalEvents();
   connectWs();
 
-  return { S, TabCache, getTabCache, activeTab, rpc, scheduleSessionSync, toast, execCommand, render };
+  return { S, TabCache, getTabCache, activeTab, rpc, scheduleSessionSync, toast, execCommand, render, refreshEditorChrome, showContextMenu, resetModalFocus, getMenuCatalog: () => MENUS };
 })();
